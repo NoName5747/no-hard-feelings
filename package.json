@@ -1,0 +1,19 @@
+{
+  "name": "no-hard-feelings",
+  "version": "0.1.0",
+  "description": "A really stupid LAN friendslop shooter. No hard feelings.",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "three": "^0.187.0",
+    "ws": "^8.23.2"
+  }
+}

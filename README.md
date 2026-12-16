@@ -1,1 +1,118 @@
-# no-hard-feelings
+# NO HARD FEELINGS
+
+A really stupid LAN party shooter for 2–8 friends. Bonk them, bully them, apologise later (optional).
+Everything runs in the browser. The host runs one Node.js process, and everybody else opens a URL.
+
+> **Status:** Milestone 1 of 7. You can connect, walk, sprint, jump, crouch and chat, and see each other's googly eyes wobble.
+> Weapons arrive in milestone 2.
+
+---
+
+## Hosting a game
+
+You need **Node.js 18 or newer** (https://nodejs.org). Works on Windows and Ubuntu.
+
+```bash
+npm install      # once, needs internet. After this everything works offline.
+npm start
+```
+
+The server prints something like:
+
+```
+  You (this PC):     http://localhost:3000
+  Friends join at:   http://192.168.1.42:3000   (Wi-Fi)
+```
+
+Open the `localhost` link yourself and send the `Friends join at` link to everyone on the same Wi-Fi/LAN.
+If several addresses are listed (VPN, WSL, Docker adapters), use the one on your normal home network, usually `192.168.x.x` or `10.x.x.x`.
+
+Use a different port: `PORT=3001 npm start` (on Windows PowerShell: `$env:PORT=3001; npm start`).
+
+## Joining
+
+Open the host's URL in Chrome, Firefox or Edge, pick a name and a colour, then hit **JOIN THE CHAOS** and click to grab the mouse.
+The first player to join is the host (👑).
+
+## Controls
+
+| Key | Action |
+|---|---|
+| WASD / arrows | move |
+| Mouse | look |
+| Space | jump |
+| Shift | sprint |
+| Ctrl or C | crouch |
+| T | chat |
+| Tab (hold) | player list |
+| V | toggle 3rd-person camera (admire yourself) |
+| F3 | network debug overlay |
+| Left/Right click, Q, E, F, 1–4 | fire, alt-fire, swap, interact, melee, emotes (from milestone 2 on) |
+
+**Ctrl+W warning:** Chrome won't let a web page block Ctrl+W, so crouch-walking forward could close the tab.
+The game asks "Leave site?" first. If you want to be safe, crouch with **C** instead.
+
+## Firewall: "my friends can't connect"
+
+The host's firewall must allow incoming TCP connections on port 3000.
+
+### Windows 10/11
+
+When you first run `npm start`, Windows may pop up "Windows Defender Firewall has blocked some features of Node.js". Tick **Private networks** and click **Allow access**.
+
+If you missed it, open **PowerShell as Administrator** and run:
+
+```powershell
+New-NetFirewallRule -DisplayName "No Hard Feelings (TCP 3000)" -Direction Inbound -Protocol TCP -LocalPort 3000 -Action Allow -Profile Private
+```
+
+Also make sure your Wi-Fi network is set to **Private**, not Public: Settings → Network & Internet → Wi-Fi → (your network) → Network profile type → Private.
+To remove the rule later:
+
+```powershell
+Remove-NetFirewallRule -DisplayName "No Hard Feelings (TCP 3000)"
+```
+
+### Ubuntu (ufw)
+
+```bash
+sudo ufw allow 3000/tcp
+sudo ufw status
+```
+
+To restrict it to your LAN only (adjust the subnet to match yours):
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 3000 proto tcp
+```
+
+To remove it later: `sudo ufw delete allow 3000/tcp`.
+
+### Still nothing?
+
+- Can the host open `http://<their-LAN-IP>:3000` in their own browser? If not, the IP is wrong.
+- Guest/hotel/school Wi-Fi often blocks devices from seeing each other ("client isolation"). Use a phone hotspot or a home router.
+- Are you all on the same network (not one on 5 GHz guest Wi-Fi and one on Ethernet behind a different router)?
+
+## Testing the netcode
+
+- `http://<host>:3000/?lag=120` adds about 120 ms of fake round-trip latency on that client, so you can feel prediction and interpolation at work.
+- Press **F3** for the debug overlay. `correction` should stay at `0.0 cm` while you just run and jump around, because the client and server run identical movement code.
+- `NHF_DEBUG=1 npm start` prints the server's average tick cost every 2 s.
+
+## How it works (short version)
+
+- **Server** (`server/`): Node + `ws`. It serves the client files and runs the authoritative simulation at **60 Hz** with Rapier physics, and sends snapshots at **30 Hz**.
+- **Client** (`public/`): three.js with plain ES modules and an import map, so there's no build step. `three` and `rapier` are served from `node_modules`, with no CDN.
+- **Shared** (`shared/`): `protocol.js` defines every message type. `movement.js` is the *same* character controller on both sides: the client predicts your movement with it and replays unacknowledged inputs when a snapshot arrives. State is quantised so both sides stay bit-identical. `maps.js` holds map geometry, used both for colliders and for rendering.
+- Other players are rendered about 100 ms in the past, interpolated between snapshots. Every input carries that "view time" so the server can rewind hitboxes for lag-compensated hitscan (milestone 2).
+
+## Roadmap
+
+1. ✅ LAN connect, movement, prediction + interpolation
+2. Frying pan + 2 weapons, health, death, respawn, kill feed
+3. Ragdolls, knockback, kill-cam, sad trombone
+4. All the dumb weapons + pedestals + mystery crate
+5. Bullying mechanics, hat towers, Nemesis
+6. Random events + office and rooftop maps
+7. Lobby, game modes, awards screen, polish
