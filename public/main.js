@@ -5,7 +5,8 @@ import RAPIER from 'rapier';
 import { DT, INTERP_DELAY_MS, NAME_MAX } from '/shared/constants.js';
 import { C2S, S2C, EV, PS, PR, PF, LF, BTN, r4, sanitizeName } from '/shared/protocol.js';
 import { MAPS } from '/shared/maps.js';
-import { buildMapColliders, makeController, makePlayerCollider, newMoveState, eyeHeight } from '/shared/movement.js';
+import { buildMapColliders, buildDynamic, makeController, makePlayerCollider, newMoveState, eyeHeight } from '/shared/movement.js';
+import { MODS, EVENTS, setMods, lavaLevel } from '/shared/mods.js';
 import { simulateInput, worldRayDist } from '/shared/sim.js';
 import { WEAPONS, WEAPON_LIST, weaponByIdx, initWeaponState, pelletDirs, sniperDir, MAX_HP, RESPAWN_TICKS } from '/shared/weapons-config.js';
 import { aimDir, rayCapsule, v3 } from '/shared/hitmath.js';
@@ -17,6 +18,7 @@ import { Net } from './net.js';
 import { Input } from './input.js';
 import { Renderer, Pedestals, Medkits, Crates } from './render.js';
 import { Minimap } from './minimap.js';
+import { MapHazards } from './hazards.js';
 import { MARK_NAMES } from './looks.js';
 import { Hud } from './hud.js';
 import { initAudio, sfx, distVol } from './audio.js';
@@ -35,6 +37,7 @@ const pedestals = new Pedestals(renderer.scene);
 const medkits = new Medkits(renderer.scene);
 const crates = new Crates(renderer.scene);
 const minimap = new Minimap($('minimap'));
+const hazards = new MapHazards(renderer.scene);
 const shotPings = new Map();   // id -> performance.now() of their last shot (red blip on the minimap)
 
 const game = {
@@ -50,10 +53,12 @@ const game = {
   kits: [],             // medkit is-there flags
   crates: [],           // mystery crate is-there flags
   looks: new Map(),     // id -> {hats, marks, alias, flags, nemesis, underdog, nemesisOfMe}
+  mev: null,            // current match event {e, ph, at, dur, ropes}
+  leader: 0,            // who the trapdoor is waiting for
 };
 
 // ---------- local prediction state ----------
-let R = null, world = null, cc = null, col = null, ragdolls = null, simCtx = null;
+let R = null, world = null, cc = null, col = null, ragdolls = null, simCtx = null, dyn = null;
 let hitStop = 0;          // seconds of visual freeze-frame left (big hits)
 let killcam = null;       // { t, dur, killer, w } while your own death replays in slow-mo
 const KILLCAM_DUR = 2.2;
@@ -191,7 +196,7 @@ net.on(S2C.WELCOME, (m) => {
   game.myId = m.id;
   game.hostId = m.hostId;
   game.maps = m.maps || [];
-  setupMap(m.map, m.peds, m.kits, m.crates);
+  setupMap(m.map, m.peds, m.kits, m.crates, m.world, m.mev);
   renderer.setPeels(m.haz || []);
   updateMapPanel();
   for (const p of m.players) addPlayer(p);
@@ -212,7 +217,7 @@ net.on(S2C.LEAVE, (m) => {
   refreshBoard();
 });
 net.on(S2C.MAP, (m) => {
-  setupMap(m.map, m.peds, m.kits, m.crates);
+  setupMap(m.map, m.peds, m.kits, m.crates, m.world, m.mev);
   updateMapPanel();
   hud.banner(MAPS[m.map].name.toUpperCase(), 'New map! Scores reset. Nobody is safe.');
   sfx.honk(0.6);
@@ -221,6 +226,8 @@ net.on(S2C.PEDS, (m) => { game.peds = m.peds; pedestals.setState(m.peds); });
 net.on(S2C.KITS, (m) => { game.kits = m.kits; medkits.setState(m.kits); });
 net.on(S2C.CRATES, (m) => { game.crates = m.crates; crates.setState(m.crates); });
 net.on(S2C.HAZ, (m) => renderer.setPeels(m.h));
+net.on(S2C.WORLD, applyWorld);
+net.on(S2C.MATCHEV, (m) => onMatchEvent(m, false));
 net.on(S2C.LOOKS, (m) => applyLooks(m.l));
 net.on(S2C.HOST, (m) => {
   game.hostId = m.id;
@@ -238,6 +245,11 @@ net.on(S2C.EVENTS, (m) => { for (const e of m.e) onEvent(e); });
 net.on(S2C.SCORES, (m) => {
   game.scores = new Map(m.s.map((r) => [r[0], r]));
   refreshBoard();
+  // same rule as the server: one clear leader with at least a point
+  let best = null, tie = false;
+  for (const r of m.s) { if (!best || r[3] > best[3]) { best = r; tie = false; } else if (r[3] === best[3]) tie = true; }
+  game.leader = best && !tie && best[3] > 0 ? best[0] : 0;
+  hazards.setLeader(game.leader === game.myId);
 });
 net.on('close', () => {
   game.joined = false;
@@ -256,8 +268,8 @@ function warmUpShaders() {
   const far = [0, -200, 0];
   fx.stars(far, 1); fx.feathers(far, { x: 0, z: 0 }, 1); fx.splat(far, 1); fx.tracer(far, [0, -199, 0]); fx.text(far, '!');
   renderer.setProjectile(-1, 2, 0, -200, 0);
-  for (const w of WEAPON_LIST) { if (w.id !== 'pan') { renderer.vm.setWeapon(w.id); renderer.render(0, true); } }
-  for (const w of [2, 4, 6, 8, 11]) renderer.setProjectile(-10 - w, w, 0, -200, 0);
+  for (const w of WEAPON_LIST) { if (w.id !== 'pan' && !w.hazard) { renderer.vm.setWeapon(w.id); renderer.render(0, true); } }
+  for (const w of [2, 4, 6, 8, 11, 13]) renderer.setProjectile(-10 - w, w, 0, -200, 0);
   fx.leaves(far, { x: 0, y: 0, z: 1 }, 1); fx.sparks(far, { x: 0, y: 0, z: 1 }, 1); fx.puff(far, 0.3);
   renderer.vm.pan.visible = true;
   renderer.renderer.compile(renderer.scene, renderer.camera);
@@ -298,7 +310,7 @@ function updateMapPanel() {
 }
 $('mapPanel').addEventListener('click', (e) => e.stopPropagation());
 
-function setupMap(mapId, peds, kits, crateState) {
+function setupMap(mapId, peds, kits, crateState, worldState, mev) {
   game.mapId = mapId;
   const map = MAPS[mapId];
   renderer.buildMap(map);
@@ -322,14 +334,70 @@ function setupMap(mapId, peds, kits, crateState) {
   if (world) world.free();
   world = new R.World({ x: 0, y: -22, z: 0 });
   buildMapColliders(R, world, map);
+  dyn = buildDynamic(R, world, map);
   world.step();
   cc = makeController(world);
   col = makePlayerCollider(R, world, [0, 5, 0]);
-  simCtx = { cc, col, pads: map.pads, zones: map.zones };
+  simCtx = { cc, col, pads: map.pads, zones: map.zones, push: map.push };
   ragdolls = new RagdollSystem(R, world);
+  hazards.build(map);
+  hazards.setLeader(game.leader === game.myId);
+  applyWorld(worldState);
+  onMatchEvent(mev || { e: null, ph: 'off' }, true);
   for (const av of renderer.avatars.values()) av.rag = null;
   me.ready = false;
   me.pending = [];
+}
+
+// Barrels that blew up / trapdoors that are open: drawing + our prediction colliders.
+function applyWorld(w) {
+  if (!w || !dyn) return;
+  hazards.setWorld(w);
+  (w.b || []).forEach((up, i) => dyn.barrels[i]?.setEnabled(!!up));
+  (w.d || []).forEach((open, i) => dyn.traps[i]?.setEnabled(!open));
+}
+
+// ---------- random match events ----------
+function onMatchEvent(m, quiet) {
+  const prev = game.mev;
+  game.mev = m;
+  const ev = m.e && EVENTS[m.e];
+  if (m.ph === 'on' && ev) {
+    setMods(m.e);
+    input.invert = m.e === 'invert' ? -1 : 1;
+    hazards.setRopes(m.ropes || null);
+    if (!quiet) {
+      hud.banner(ev.name, esc(ev.sub), 2600);
+      sfx.fanfare(0.7);
+      if (m.e === 'friends' && m.ropes) {
+        const r = m.ropes.find((x) => x.includes(game.myId));
+        const buddy = r && (r[0] === game.myId ? r[1] : r[0]);
+        if (buddy) hud.toast(`You're tied to ${nameOf(buddy)}. Best friends now.`, 3000);
+      }
+    }
+  } else {
+    setMods(null);
+    input.invert = 1;
+    hazards.setRopes(null);
+    if (m.ph === 'warn' && ev && !quiet) { hud.banner('UH OH', `${esc(ev.name)} in 3...`, 2200); sfx.airhorn(0.8); }
+    if (m.ph === 'off' && prev?.ph === 'on' && !quiet) hud.toast('Back to normal. For now.');
+  }
+  if (world) world.gravity = { x: 0, y: -22 * MODS.gravity, z: 0 };   // ragdolls float too
+}
+
+// Event HUD: countdown, time left, lava level. Called every frame.
+function updateMatchEvent() {
+  const m = game.mev;
+  const ev = m?.e && EVENTS[m.e];
+  const t = (net.serverNow() - (m?.at || 0)) / 1000;
+  let lava = -Infinity;
+  if (!ev || m.ph === 'off') hud.eventBar(null);
+  else if (m.ph === 'warn') hud.eventBar(`${esc(ev.name)}<small>in ${Math.max(0, Math.ceil(-t))}...</small>`, true);
+  else {
+    hud.eventBar(`${esc(ev.name)}<small>${Math.max(0, Math.ceil(m.dur - t))}s</small>`);
+    if (m.e === 'lava') lava = lavaLevel(MAPS[game.mapId], t, m.dur);
+  }
+  return lava;
 }
 
 // ---------- snapshots: reconciliation ----------
@@ -530,6 +598,12 @@ const FEED = {
   void: ['{v} fell out of the world', '{v} forgot how floors work', '{v} went to look for the floor'],
   fallby: ['{a} spiked {v} into the floor', '{v} hit the ground at {a}\'s request', '{a} introduced {v} to the floor'],
   fall: ['{v} forgot about gravity', '{v} tried to fly. Could not.', '{v} lost a fight with the floor'],
+  lava: ['{v} melted', '{v} touched the floor. The floor was lava.', '{v} became soup'],
+  lavaby: ['{a} pushed {v} into the lava', '{a} served {v} extra crispy', '{v} was melted by {a}'],
+  trap: ['{v} was winning. Then the trapdoor opened.', 'The trapdoor ate {v}. Stay humble.', '{v} fell through the floor (the leader always does)'],
+  printer: ['{v} was killed by a printer. PC LOAD LETTER.', '{v} died of paper cuts', 'The printer finally won against {v}'],
+  barrel: ['{v} stood next to the red barrel', '{v} found out what the red barrels do', '{v} got barrelled'],
+  barrelby: ['{a} blew up a barrel next to {v}', '{a} turned {v} into fireworks', '{v} was barrel-bombed by {a}'],
 };
 function feedLine(e) {
   let key = e.how === 'back' ? 'back' : e.w;
@@ -537,6 +611,10 @@ function feedLine(e) {
   if (e.how === 'void') key = e.a ? 'voidby' : 'void';
   else if (e.how === 'fall') key = e.a && e.a !== e.v ? 'fallby' : 'fall';
   else if (e.w === 'crate') key = 'crate';
+  else if (e.how === 'lava') key = e.a && e.a !== e.v ? 'lavaby' : 'lava';
+  else if (e.how === 'trap') key = 'trap';
+  else if (e.w === 'printer') key = 'printer';
+  else if (e.w === 'barrel') key = e.a && e.a !== e.v ? 'barrelby' : 'barrel';
   else if (e.how === 'self' || e.a === e.v) key = e.w === 'egg' ? 'selfegg' : 'self';
   const opts = FEED[key] || FEED.pan;
   const line = opts[Math.floor(e.r * opts.length) % opts.length];
@@ -598,6 +676,13 @@ function onEvent(e) {
         ragdolls.punch(av.rag, { x: d.x / l, y: d.y / l, z: d.z / l }, e.big ? 9 : 4);
       }
       if (e.w === 'kick') { sfx.thud(Math.max(0.3, vol)); fx.stars(e.p, 3); fx.text(e.p, 'BOOT!', '#7dff5a', 0.7); break; }
+      if (e.w === 'lava') {
+        sfx.sizzle(Math.max(0.3, vol)); fx.puff(e.p, 0.8, 0x777777);
+        fx.text([e.p[0], e.p[1] + 1.4, e.p[2]], Math.random() < 0.5 ? 'HOT HOT HOT' : 'OW OW OW', '#ff7a00', 0.9);
+        if (e.v === mine) { hud.hurt(); sfx.oof(0.8); renderer.addShake(0.3); }
+        break;
+      }
+      if (e.w === 'printer') { fx.text(e.p, 'PAPER CUT', '#ffffff', 0.7); }
       if (e.w === 'fall') {
         sfx.thud(Math.max(0.3, vol)); fx.stars(e.p, 6);
         fx.text(e.p, 'SPLAT!', '#ff9a3b', 1);
@@ -640,14 +725,17 @@ function onEvent(e) {
         renderer.canvas.classList.add('killcam');
         const mineAv = renderer.avatars.get(mine);
         if (mineAv?.rag) mineAv.rag.follow = false;
-        const by = e.a && e.a !== mine ? `by ${tagOf(e.a)} with the ${esc(WEAPONS[e.w]?.name ?? 'void')}` : e.how === 'void' ? 'by gravity' : 'by yourself. Wow.';
-        const title = e.how === 'back' ? 'YOU GOT BONKED' : e.how === 'void' ? 'YOU FELL OFF' : e.how === 'fall' ? 'GRAVITY WINS' : e.how === 'self' ? 'YOU PLAYED YOURSELF'
+        const WORLD_KILL = { lava: 'by the floor (it was lava)', trap: 'by being too good. Stay humble.', printer: 'by a printer. A PRINTER.', barrel: 'by a red barrel', crate: 'by a box' };
+        const wname = e.w === 'barrel' ? 'Red Barrel' : e.w === 'lava' ? 'Lava' : WEAPONS[e.w]?.name ?? 'void';
+        const by = e.a && e.a !== mine ? `by ${tagOf(e.a)} with the ${esc(wname)}` : WORLD_KILL[e.how] || WORLD_KILL[e.w] || (e.how === 'void' ? 'by gravity' : 'by yourself. Wow.');
+        const title = e.how === 'back' ? 'YOU GOT BONKED' : e.how === 'void' ? 'YOU FELL OFF' : e.how === 'fall' ? 'GRAVITY WINS' : e.how === 'trap' ? 'TRAPDOORED'
+          : e.how === 'lava' ? 'YOU MELTED' : e.w === 'printer' ? 'PAPER JAM' : e.w === 'barrel' ? 'KABOOM' : e.how === 'self' ? 'YOU PLAYED YOURSELF'
           : e.w === 'crate' ? 'THE BOX WON'
           : { pan: 'YOU GOT PANNED', chicken: 'YOU GOT CLUCKED', egg: 'YOU GOT EGGED', sniper: e.scoped === 0 ? 'NO-SCOPED. OUCH.' : 'YOU GOT SNIPED',
               plunger: 'YOU GOT PLUNGED', blower: 'GONE WITH THE WIND', magnet: 'TOO ATTRACTIVE', banana: 'BANANA\'D', ball: 'DRIBBLED',
               yeet: 'YOU GOT YEETED', sticky: 'DEATH BY PAPERWORK', bucket: 'KICKED THE BUCKET' }[e.w] || 'YOU DIED (LOL)';
         hud.death(true, by, title);
-        hud.killcam(true, e.a && e.a !== mine ? `${tagOf(e.a)} got you with the ${esc(WEAPONS[e.w]?.name ?? (e.w === 'fall' ? 'floor' : e.w))}` : 'you did this to yourself');
+        hud.killcam(true, e.a && e.a !== mine ? `${tagOf(e.a)} got you with the ${esc(wname)}` : WORLD_KILL[e.how] || WORLD_KILL[e.w] || 'you did this to yourself');
         hitStop = 0.15;
       } else if (e.a === mine) {
         hud.hit(true);
@@ -658,6 +746,13 @@ function onEvent(e) {
     case EV.BOOM: {
       const d = distTo(e.p);
       if (e.w === 'bucket') { sfx.clang(distVol(d) * 0.8); fx.text(e.p, 'CLANG', '#c0c8d0', 0.6); break; }
+      if (e.w === 'barrel') {
+        sfx.kaboom(Math.max(0.35, distVol(d)));
+        fx.puff(e.p, 3, 0xff7a00); fx.puff([e.p[0], e.p[1] + 1, e.p[2]], 2.2, 0x555555); fx.stars(e.p, 10, 1.4);
+        fx.text([e.p[0], e.p[1] + 1.8, e.p[2]], 'KABOOM!', '#ff3b3b', 1.6);
+        if (d < 16) renderer.addShake((1 - d / 16) * 0.9);
+        break;
+      }
       fx.splat(e.p, e.r);
       sfx.splat(distVol(d));
       if (d < 10) renderer.addShake((1 - d / 10) * 0.5);
@@ -710,12 +805,34 @@ function onEvent(e) {
       }
       break;
     }
+    case EV.TRAP: {
+      const t = MAPS[game.mapId].trapdoors[e.i];
+      if (t) { sfx.trombone(Math.max(0.4, distVol(distTo(t.p)))); fx.text([t.p[0], t.p[1] + 1.5, t.p[2]], 'TRAPDOOR!', '#ff3b3b', 1.3); }
+      if (e.id === mine) hud.banner('TRAPDOOR', 'The leader always falls. Those are the rules.', 2200);
+      else hud.chat(null, null, `The trapdoor opened under ${nameOf(e.id)}. Justice.`);
+      break;
+    }
+    case EV.PRINT: {
+      const pr = MAPS[game.mapId].printers[e.i];
+      if (pr) sfx.printer(distVol(distTo(pr.p)) * 0.8);
+      break;
+    }
+    case EV.ROPE:
+      if (e.a === mine || e.b === mine) { sfx.squeak?.(0.6); hud.toast('Your buddy is dragging you. Teamwork!', 1400); }
+      break;
     case EV.SPAWN:
       if (e.id === mine) { endKillcam(); hud.death(false); hud.clearYolk(); hud.clearNotes(); sfx.pop(0.7); me.carrying = 0; }
       break;
     default:
       onBullyEvent(e);
   }
+}
+
+// GIANT MODE: everyone is drawn 1.8x bigger, scaled from the feet (bodies stay normal-sized).
+function giantify(av, flags) {
+  const g = flags & PF.DEAD ? 1 : MODS.giant;
+  if (av.root.scale.x !== g) av.root.scale.setScalar(g);
+  if (g !== 1) av.root.position.y += (g - 1) * (PLAYER.halfHeight + PLAYER.radius);
 }
 
 // ---------- bullying events ----------
@@ -970,7 +1087,7 @@ function renderProjectiles() {
   if (snap) {
     const t = Math.max(0, Math.min(0.15, (net.serverNow() - snap.tm) / 1000));
     for (const p of snap.pr) {
-      const g = weaponByIdx(p[PR.W]).gravity || 0;
+      const g = (weaponByIdx(p[PR.W]).gravity || 0) * MODS.gravity;
       renderer.setProjectile(p[PR.ID], p[PR.W],
         p[PR.X] + p[PR.VX] * t, p[PR.Y] + p[PR.VY] * t - 0.5 * g * t * t, p[PR.Z] + p[PR.VZ] * t,
         p[PR.VX], p[PR.VY] - g * t, p[PR.VZ]);
@@ -1079,6 +1196,7 @@ function frame(now) {
       mine.setLocalVisible(renderer.thirdPerson || me.dead || stunned);
       mine.setWeapon(held);
       mine.update(pos, { x: st.vx, y: st.vy, z: st.vz }, input.yaw, input.pitch, st.flags, vdt);
+      giantify(mine, st.flags);
     }
     // sniper scope: zoom the world camera, slow the mouse, hide the gun
     const scoped = (st.flags & PF.SCOPED) !== 0 && !me.dead && !stunned && !killcam;
@@ -1089,11 +1207,11 @@ function frame(now) {
     hudEl.classList.toggle('scoped', fov < 45);
     renderer.followShadow(pos.x, pos.z);
     updatePrompt(st);
-    renderer.vm.setWeapon(held);
+    renderer.vm.setWeapon(MODS.pans ? null : held);
     renderer.vm.update(vdt, Math.hypot(st.vx, st.vz), !(st.flags & PF.GROUNDED));
     hud.setHealth(me.hp);
     hudEl.classList.toggle('dead', me.dead);
-    hud.setWeapons([
+    hud.setWeapons(MODS.pans ? [{ id: 'pan', key: 'LMB', name: 'Frying Pan (only)', on: true, cd: st.mcd / WEAPONS.pan.cooldown }] : [
       ...st.slots.map((id, i) => ({ id, key: i === st.slot ? 'LMB' : 'Q', name: WEAPONS[id].name, on: i === st.slot, cd: i === st.slot ? st.cd / WEAPONS[id].cooldown : 0 })),
       { id: 'pan', key: 'F', name: 'Frying Pan', on: false, cd: st.mcd / WEAPONS.pan.cooldown },
     ]);
@@ -1107,7 +1225,7 @@ function frame(now) {
       av.root.visible = !!s;
       if (!s) { av.setLaser(false); continue; }
       syncRagdoll(id, av, s.pos, s.vel, s.yaw, s.flags);
-      if (vdt > 0) { av.setWeapon(s.w); av.update(s.pos, s.vel, s.yaw, s.pitch, s.flags, vdt); }
+      if (vdt > 0) { av.setWeapon(MODS.pans ? 'pan' : s.w); av.update(s.pos, s.vel, s.yaw, s.pitch, s.flags, vdt); giantify(av, s.flags); }
       if (s.flags & PF.SCOPED && !(s.flags & (PF.DEAD | PF.RAGDOLL))) {
         const o = v3(s.pos.x, s.pos.y + PLAYER.eyeOffset, s.pos.z);
         const d = aimDir(s.yaw, s.pitch);
@@ -1122,6 +1240,13 @@ function frame(now) {
     if (me.nemesis && game.players.has(me.nemesis)) shotPings.set(me.nemesis, performance.now());   // your nemesis is always on the minimap
     minimap.draw(pos, input.yaw, st, game, renderer.avatars, shotPings, dt);
     renderProjectiles();
+    const lavaY = updateMatchEvent();
+    hazards.update(vdt, lavaY, (id) => {
+      const av = renderer.avatars.get(id);
+      if (!av || !av.root.visible) return id === game.myId ? pos : null;
+      return av.rag ? av.rag.torso.translation() : id === game.myId ? pos : av.root.position;
+    });
+    hud.lavaGlow(Number.isFinite(lavaY) && !me.dead && st.y - 0.9 < lavaY + 1.5);
 
     const newest = game.snaps.length ? game.snaps[game.snaps.length - 1].tm : 0;
     hud.setDebug([

@@ -425,6 +425,59 @@ export const sfx = {
     o.connect(g).connect(master); o.start(t); o.stop(t + 0.3);
   },
   // clown-car honk: two detuned saws through a bandpass
+  // explosive barrel: big low boom with a long rumble
+  kaboom(vol = 1) {
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    const n = noise(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    f.type = 'lowpass'; f.Q.value = 2;
+    f.frequency.setValueAtTime(1800, t); f.frequency.exponentialRampToValueAtTime(90, t + 0.9);
+    env(g, t, 0.004, 1.1 * vol, 0.9);
+    n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + 1);
+    const o = ctx.createOscillator(), og = ctx.createGain();
+    o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(28, t + 0.6);
+    env(og, t, 0.004, 0.9 * vol, 0.6);
+    o.connect(og).connect(master); o.start(t); o.stop(t + 0.7);
+  },
+  // announcer air horn before a match event: BWAAA BWAAA
+  airhorn(vol = 1) {
+    if (!ctx) return;
+    const t0 = ctx.currentTime;
+    for (const [dt, len] of [[0, 0.22], [0.3, 0.22], [0.6, 0.55]]) {
+      const t = t0 + dt;
+      const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1100; f.Q.value = 1.2;
+      const g = ctx.createGain();
+      for (const fr of [415, 420, 830]) {
+        const o = ctx.createOscillator(); o.type = 'sawtooth';
+        o.frequency.setValueAtTime(fr * 0.94, t); o.frequency.linearRampToValueAtTime(fr, t + 0.05);
+        o.connect(f); o.start(t); o.stop(t + len + 0.05);
+      }
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.32 * vol, t + 0.02);
+      g.gain.setValueAtTime(0.32 * vol, t + len - 0.04); g.gain.linearRampToValueAtTime(0, t + len);
+      f.connect(g).connect(master);
+    }
+  },
+  // lava sizzle
+  sizzle(vol = 1) {
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    const n = noise(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    f.type = 'highpass'; f.frequency.value = 3000;
+    env(g, t, 0.01, 0.35 * vol, 0.5);
+    n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + 0.55);
+  },
+  // printer: zzzt-chk
+  printer(vol = 1) {
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'square'; o.frequency.setValueAtTime(220, t); o.frequency.linearRampToValueAtTime(260, t + 0.25);
+    env(g, t, 0.01, 0.12 * vol, 0.25);
+    o.connect(g).connect(master); o.start(t); o.stop(t + 0.3);
+    const n = noise(), ng = ctx.createGain();
+    env(ng, t + 0.25, 0.002, 0.4 * vol, 0.06);
+    n.connect(ng).connect(master); n.start(t + 0.25); n.stop(t + 0.35);
+  },
   honk(vol = 1) {
     if (!ctx) return;
     const t = ctx.currentTime;

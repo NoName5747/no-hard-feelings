@@ -3,10 +3,13 @@
 A really stupid LAN party shooter for 2–8 friends. Bonk them, bully them, apologise later (optional).
 Everything runs in the browser. The host runs one Node.js process, and everybody else opens a URL.
 
-> **Status:** Milestone 5 of 7. Thirteen stupid weapons on pedestals and in mystery crates, three maps picked by the host
-> (a small gym, a big backyard and a huge two-floor megastore), and a full set of bullying tools: hat theft, KICK ME
-> signs, buckets on heads, dunking bodies into bins and toilets, marker mustaches, the Rename Ray, Nemesis and Revenge,
-> the Underdog and taunts. Plus a minimap, damage numbers, medkits, ragdolls and a slow-motion kill-cam.
+> **Status:** Milestone 6 of 7. Thirteen stupid weapons on pedestals and in mystery crates, five maps picked by the host
+> (a small gym, an office, a rooftop, a big backyard and a huge two-floor megastore), random match events every minute
+> (low gravity, frying pans only, the floor is lava, giant mode, inverted mouse, sudden friendship), map hazards
+> (explosive barrels, printers that shoot paper, fans, a conveyor belt into a shredder, a trapdoor only the leader can't see)
+> and a full set of bullying tools: hat theft, KICK ME signs, buckets on heads, dunking bodies into bins and toilets,
+> marker mustaches, the Rename Ray, Nemesis and Revenge, the Underdog and taunts. Plus a minimap, damage numbers, medkits,
+> ragdolls and a slow-motion kill-cam.
 
 ---
 
@@ -69,10 +72,22 @@ Everyone else sees which map is on.
 | Map | What's there |
 |---|---|
 | **Sweaty Gym** | Small and cramped. Bleachers, a ramp to a balcony (sniper pedestal on it), dodgeball nets, two trash bins and a giant toilet for dunking. |
+| **Cubicle Hell** | A medium office (48 × 36 m). Rows of cubicles, filing cabinets for cover, a break room with a water cooler and a vending machine, a restroom with a toilet for dunking, and the boss's glass office with a nice rug. The rug has a **trapdoor** in it. Two **printers** on the east wall shoot paper at whoever stands in front of them. In the mailroom a big **fan** blows you onto a **conveyor belt** that feeds the **shredder** (a pit: you don't come back). Four red barrels. |
+| **Rooftop Rumble** | Four rooftops at different heights, 40 m above the street, with wooden planks between them and hardly any railings. Pink bounce pads get you up to the billboard (sniper pedestal) and back up from the low roof. AC units with big fans blow you toward the edges. Climb the crates to the top of the water tower. The roof hatch is the trapdoor. Five red barrels, a dumpster and bins. It's all about pushing people off: bring the leaf blower. |
 | **Bargain Megastore** | Huge (120 × 90 m) and fully indoors: a giant store with two floors. Ground floor: a shelf maze, a warehouse with box stacks and a dumpster, a wall of TVs, the checkouts and two giant toilets from the bathroom showroom. Take the escalators or the bounce pad in the fountain atrium up to the offices, the bed department (the beds are trampolines), the food court and the sports department. Glass railings around the atrium. |
 | **Backyard Bonanza** | Big (about 100 × 80 m). A two-storey house with a roof terrace (climb the crates to the attic roof: sniper nest), a treehouse (take the pink bounce pad next to it: second sniper), a swimming pool (swim with Space; falling into it never hurts), hedges for cover, a shed, a giant garden gnome, a dumpster, trash bins and an outdoor toilet (don't ask). The east side is an open cliff. Don't go east. |
 
 **Bounce pads** (pink squares) launch you straight up.
+
+**Hazards** (office and rooftop):
+
+| Hazard | What it does |
+|---|---|
+| **Red barrels** | Shoot, pan or egg one and it explodes: up to 70 damage and a big shove within 4.5 m, and nearby barrels go off a moment later. Whoever set it off gets the kill. They come back after 30 seconds. |
+| **Printers** | Shoot a sheet of paper (8 damage) every 3 seconds at whoever is in front of them. PAPER CUT. |
+| **Fans** | Blow you away while you're in front of them. On the rooftop that means off the roof. |
+| **Conveyor belt** | Carries you while you stand on it. Guess where it goes (the shredder). |
+| **Trapdoor** | Opens when the **leader** (the one player with the most points) steps on it. Everyone else sees a red LEADER TRAP marking on it. The leader sees a normal floor. Falling through it costs no points, just dignity. |
 
 **Medkits** (white boxes with a red cross) are rare: 2 in the gym, 4 on the big maps. Walk over one while hurt to get
 +50 self-esteem. It comes back 20 seconds later. Falling never hurts, no matter how high.
@@ -130,6 +145,22 @@ The game asks "Leave site?" first. If you want to be safe, crouch with **C** ins
 
 Points: a kill is 1 (2 against your nemesis), a dunk is 1, kicking a KICK ME sign is 1. Tab shows points, kills, deaths, hats
 and humiliations (dunks, kicks, drawings, renames and buckets you dished out).
+
+## Random events
+
+About once a minute (the first one comes 45 seconds in), an air horn sounds and the announcer warns you 3 seconds ahead.
+A bar at the top of the screen shows what's on and how long it lasts.
+
+| Event | How long | What happens |
+|---|---|---|
+| **LOW GRAVITY** | 20 s | Everyone jumps about three times as high. Eggs, buckets and bananas fly further, and bodies float. |
+| **FRYING PANS ONLY** | 20 s | No guns. Left click swings the pan. Hit them from behind for a one-hit BONK. |
+| **THE FLOOR IS LAVA** | 25 s | Lava rises over 6 seconds. Standing in it hurts (15 twice a second) and pops you up. Get on desks, shelves, bleachers or a higher roof. If someone shoved you in, they get the kill. |
+| **GIANT MODE** | 20 s | Everyone is 1.8 times bigger, a bit faster and jumps higher. Hitboxes are bigger too, so everyone is easy to hit. |
+| **INVERTED MOUSE** | 10 s | Your mouse is upside down and backwards. |
+| **SUDDEN FRIENDSHIP** | 20 s | Everyone is tied to a buddy with a rope (with an odd number of players, one buddy gets two). Go more than 7 m apart and the rope drags you back together. When your buddy falls off a roof, so do you. |
+
+The same event never comes twice in a row.
 
 ## Pain & suffering
 
@@ -207,6 +238,10 @@ To remove it later: `sudo ufw delete allow 3000/tcp`.
 - Ragdolls (`public/ragdoll.js`) are cosmetic and run in each browser's own Rapier world. The server still owns *where* a body is:
   a spring pulls the ragdoll toward the server position, so a corpse is in the same spot on every screen, while the flopping
   on the way is local. Only dead bodies ragdoll.
+- Match events (`server/events.js`) and hazards (`server/hazards.js`) run on the server. Events that change movement or weapons
+  (low gravity, giant mode, pans only) set shared modifiers in `shared/mods.js` that both sides read, so your movement is still predicted
+  exactly. Fans and conveyor belts live in the shared movement code for the same reason. Barrels and trapdoors are colliders that
+  the server switches on and off, and it tells clients to do the same.
 
 ## Performance
 
@@ -224,5 +259,5 @@ To remove it later: `sudo ufw delete allow 3000/tcp`.
 3. ✅ Ragdolls, knockback, kill-cam, sad trombone
 4. ✅ All the dumb weapons + pedestals + mystery crate
 5. ✅ Bullying mechanics, hat towers, Nemesis
-6. Random events + office and rooftop maps
+6. ✅ Random events + office and rooftop maps + hazards
 7. Lobby, game modes, awards screen, polish

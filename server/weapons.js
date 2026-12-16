@@ -6,16 +6,23 @@ import { WEAPONS, pelletDirs, sniperDir, ballDir } from '../shared/weapons-confi
 import { aimDir, rayCapsule, distPointSegment, sub, norm, dot, len, v3 } from '../shared/hitmath.js';
 import { eyeHeight } from '../shared/movement.js';
 import { worldRayDist } from '../shared/sim.js';
+import { MODS } from '../shared/mods.js';
 
 const WORLD_RAY = groups(GROUP_PLAYER, GROUP_WORLD);   // rays that only see map geometry
 const MAX_REWIND_MS = 400;  // generous for LAN, but victims shouldn't die around corners from 2 s ago
 const P = (v) => [r4(v.x), r4(v.y), r4(v.z)];
 
 // Capsule segment for a player body at centre c (crouching lowers the top).
+// GIANT MODE scales everything up from the feet, so hitboxes match the huge avatars.
 export function bodySegment(c, flags) {
   const top = flags & PF.CROUCH ? PLAYER.halfHeight - 0.35 : PLAYER.halfHeight;
-  return [v3(c.x, c.y - PLAYER.halfHeight, c.z), v3(c.x, c.y + top, c.z)];
+  const g = MODS.giant;
+  if (g === 1) return [v3(c.x, c.y - PLAYER.halfHeight, c.z), v3(c.x, c.y + top, c.z)];
+  const feet = c.y - PLAYER.halfHeight - PLAYER.radius;
+  return [v3(c.x, feet + PLAYER.radius * g, c.z), v3(c.x, feet + (PLAYER.radius + PLAYER.halfHeight + top) * g, c.z)];
 }
+// Body radius for hit tests (giants are wider too).
+export const HR = () => PLAYER.radius * MODS.giant;
 
 export class WeaponSystem {
   constructor(game) {
@@ -66,11 +73,12 @@ export class WeaponSystem {
     let best = Math.min(w.range, worldRayDist(this.g.R, this.g.world, o, d, w.range));
     let victim = null;
     for (const t of this.targets(p, inp)) {
-      const hitT = rayCapsule(o, d, t.seg[0], t.seg[1], PLAYER.radius + 0.05);
+      const hitT = rayCapsule(o, d, t.seg[0], t.seg[1], HR() + 0.05);
       if (hitT >= 0 && hitT < best) { best = hitT; victim = t; }
     }
     const end = v3(o.x + d.x * best, o.y + d.y * best, o.z + d.z * best);
     this.g.event({ k: EV.SHOT, id: p.id, w: 'sticky', o: P(o), e: [P(end)] });
+    if (!victim) this.g.hazards.hitAt(end, 0.15, p);
     if (victim) this.g.damage(victim.p, p, w.damage, 'sticky', { point: end, note: Math.floor(Math.random() * 1000) });
   }
 
@@ -83,7 +91,7 @@ export class WeaponSystem {
     let victim = null;
     for (const t of this.targets(p, inp)) {
       if (t.p.dead) continue;
-      const hitT = rayCapsule(o, d, t.seg[0], t.seg[1], PLAYER.radius + 0.1);
+      const hitT = rayCapsule(o, d, t.seg[0], t.seg[1], HR() + 0.1);
       if (hitT >= 0 && hitT < best) { best = hitT; victim = t; }
     }
     const end = v3(o.x + d.x * best, o.y + d.y * best, o.z + d.z * best);
@@ -101,7 +109,7 @@ export class WeaponSystem {
       const c = v3(t.pos.x, Math.max(t.seg[0].y, Math.min(t.seg[1].y, o.y)), t.pos.z);
       const toT = sub(c, o);
       const dist = len(toT);
-      if (dist > w.range + PLAYER.radius) continue;
+      if (dist > w.range + HR()) continue;
       const dirT = norm(toT);
       if (dist > 0.6 && dot(dirT, f) < cosCone) continue;
       if (worldRayDist(this.g.R, this.g.world, o, dirT, Math.max(0.01, dist)) < dist - 0.3) continue;
@@ -143,7 +151,15 @@ export class WeaponSystem {
   impact(pr, c, n, victim) {
     const w = WEAPONS[pr.w];
     const owner = this.g.players.get(pr.owner) || null;
+    if (!victim && pr.w !== 'egg') this.g.hazards.hitAt(c, w.radius + 0.15, owner);
     if (pr.w === 'egg') { this.explode(pr, c); return true; }
+    if (pr.w === 'paper') {
+      if (victim) {
+        const d = norm(v3(pr.vx, 0, pr.vz));
+        this.g.damage(victim, null, w.damage, 'printer', { point: c, knock: v3(d.x * 3, 1.5, d.z * 3) });
+      }
+      return true;
+    }
     if (pr.w === 'plunger') {
       if (victim) {
         // yank them to you
@@ -221,11 +237,12 @@ export class WeaponSystem {
       let best = Math.min(w.range, worldRayDist(this.g.R, this.g.world, o, d, w.range));
       let victim = null;
       for (const t of targets) {
-        const hitT = rayCapsule(o, d, t.seg[0], t.seg[1], PLAYER.radius + 0.05);
+        const hitT = rayCapsule(o, d, t.seg[0], t.seg[1], HR() + 0.05);
         if (hitT >= 0 && hitT < best) { best = hitT; victim = t; }
       }
       const end = v3(o.x + d.x * best, o.y + d.y * best, o.z + d.z * best);
       ends.push(P(end));
+      if (!victim && best < w.range) this.g.hazards.hitAt(end, 0.15, p);
       if (victim) {
         const e = pelletHits.get(victim.p) || { n: 0, point: end, dir: v3() };
         e.n++; e.dir.x += d.x; e.dir.z += d.z; e.dir.y += d.y;
@@ -252,12 +269,12 @@ export class WeaponSystem {
     let best = Math.min(w.range, worldRayDist(this.g.R, this.g.world, o, d, w.range));
     let victim = null;
     for (const t of this.targets(p, inp)) {
-      const hitT = rayCapsule(o, d, t.seg[0], t.seg[1], PLAYER.radius + 0.05);
+      const hitT = rayCapsule(o, d, t.seg[0], t.seg[1], HR() + 0.05);
       if (hitT >= 0 && hitT < best) { best = hitT; victim = t; }
     }
     const end = v3(o.x + d.x * best, o.y + d.y * best, o.z + d.z * best);
     this.g.event({ k: EV.SHOT, id: p.id, w: 'sniper', o: P(o), e: [P(end)] });
-    if (!victim) return;
+    if (!victim) { this.g.hazards.hitAt(end, 0.15, p); return; }
     const flat = norm(v3(d.x, 0, d.z));
     this.g.damage(victim.p, p, w.damage, 'sniper', {
       point: end,
@@ -277,21 +294,25 @@ export class WeaponSystem {
       // closest point on their body to our eye
       const c = v3(t.pos.x, Math.max(t.seg[0].y, Math.min(t.seg[1].y, o.y)), t.pos.z);
       const toT = sub(c, o);
-      const dist = len(toT) - PLAYER.radius;
+      const dist = len(toT) - HR();
       if (dist > w.range) continue;
       const dirT = norm(toT);
       if (dist > 0.3 && dot(dirT, f) < cosCone) continue;
       if (worldRayDist(this.g.R, this.g.world, o, dirT, Math.max(0.01, dist)) < dist) continue; // wall in the way
       if (dist < bestD) { bestD = dist; best = { t, dirT, c }; }
     }
-    if (!best) return;
+    if (!best) {
+      const reach = Math.min(w.range + 0.3, worldRayDist(this.g.R, this.g.world, o, f, w.range + 0.3));
+      this.g.hazards.hitAt(v3(o.x + f.x * reach, o.y + f.y * reach, o.z + f.z * reach), 0.3, p);
+      return;
+    }
     const { t, dirT } = best;
     // From behind? Victim facing the same way we're hitting them.
     const vf = v3(-Math.sin(t.yaw), 0, -Math.cos(t.yaw));
     const flat = norm(v3(dirT.x, 0, dirT.z));
     const back = dot(vf, flat) > 0.5;
     this.g.damage(t.p, p, back ? 9999 : w.damage, 'pan', {
-      point: v3(best.c.x - dirT.x * PLAYER.radius, best.c.y, best.c.z - dirT.z * PLAYER.radius),
+      point: v3(best.c.x - dirT.x * HR(), best.c.y, best.c.z - dirT.z * HR()),
       knock: v3(flat.x * w.knockback, w.lift, flat.z * w.knockback),
       back,
     });
@@ -312,13 +333,19 @@ export class WeaponSystem {
     this.g.event({ k: EV.SHOT, id: p.id, w: 'egg', o: P(o) });
   }
 
+  // Office printers fire paper at whoever is standing in front of them (owner 0 = the building).
+  launchPaper(o, d) {
+    const w = WEAPONS.paper;
+    this.projectiles.push({ id: this.nextProjId++, w: 'paper', owner: 0, age: 0, x: o.x, y: o.y, z: o.z, vx: d.x * w.speed, vy: d.y * w.speed, vz: d.z * w.speed });
+  }
+
   stepProjectiles() {
     const keep = [];
     const R = this.g.R;
     for (const pr of this.projectiles) {
       const w = WEAPONS[pr.w];
       pr.age += DT;
-      pr.vy -= w.gravity * DT;
+      pr.vy -= w.gravity * MODS.gravity * DT;
       const step = v3(pr.vx * DT, pr.vy * DT, pr.vz * DT);
       const stepLen = len(step);
       const dir = norm(step);
@@ -336,7 +363,7 @@ export class WeaponSystem {
         for (const o of this.g.players.values()) {
           if (o.dead || (o.id === pr.owner && pr.age < 0.25)) continue;
           const [a, b] = bodySegment(o.st, o.st.flags);
-          if (distPointSegment(v3(pr.x, pr.y, pr.z), a, b) < PLAYER.radius + w.radius) {
+          if (distPointSegment(v3(pr.x, pr.y, pr.z), a, b) < HR() + w.radius) {
             done = this.impact(pr, v3(pr.x, pr.y, pr.z), null, o);
             break;
           }
@@ -356,9 +383,10 @@ export class WeaponSystem {
     const w = WEAPONS[pr.w];
     this.g.event({ k: EV.BOOM, id: pr.owner, p: P(c), r: w.splash });
     const owner = this.g.players.get(pr.owner) || null;
+    this.g.hazards.hitAt(c, w.splash * 0.6, owner);
     for (const o of this.g.players.values()) {
       const [a, b] = bodySegment(o.st, o.st.flags);
-      const d = Math.max(0, distPointSegment(c, a, b) - PLAYER.radius);
+      const d = Math.max(0, distPointSegment(c, a, b) - HR());
       if (d > w.splash) continue;
       const mid = v3(o.st.x, o.st.y, o.st.z);
       const toMid = sub(mid, c);

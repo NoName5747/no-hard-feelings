@@ -304,6 +304,8 @@ function makeProjectileMesh(wIdx, id) {
     const bottom = new THREE.Mesh(new THREE.CircleGeometry(0.24, 14), new THREE.MeshLambertMaterial({ color: 0x8f98a3, side: THREE.DoubleSide }));
     bottom.rotation.x = Math.PI / 2; bottom.position.y = -0.225;
     m.add(bottom);
+  } else if (wIdx === 13) { // printer paper
+    m = new THREE.Mesh(paperGeo, paperMat);
   } else if (wIdx === 6) { // banana grenade
     m = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.06, 8, 14, Math.PI * 0.9), mats.yellow);
   } else if (wIdx === 8) { // bouncy ball
@@ -315,6 +317,8 @@ function makeProjectileMesh(wIdx, id) {
   return m;
 }
 const eggGeo = new THREE.SphereGeometry(0.22, 14, 10).scale(1, 1.3, 1);
+const paperGeo = new THREE.BoxGeometry(0.42, 0.01, 0.3);
+const paperMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
 const eggMat = M(0xfffbe8);
 
 function mesh(geo, mat, x = 0, y = 0, z = 0) {

@@ -3,11 +3,12 @@
 import { PLAYER, DT, GROUP_WORLD, GROUP_PLAYER, GROUP_PROP, groups } from './constants.js';
 import { BTN, PF } from './protocol.js';
 import { eulerToQuat } from './maps.js';
+import { MODS } from './mods.js';
 
 // Build static map colliders into a Rapier world.
 export function buildMapColliders(R, world, map) {
   for (const b of map.boxes) {
-    if (b.solid === false) continue;
+    if (b.solid === false || b.dynamic) continue;   // dynamic pieces (barrels, trapdoors) come from buildDynamic
     const d = (b.shape === 'cyl'
       ? R.ColliderDesc.cylinder(b.s[1] / 2, b.s[0] / 2)
       : R.ColliderDesc.cuboid(b.s[0] / 2, b.s[1] / 2, b.s[2] / 2))
@@ -17,6 +18,22 @@ export function buildMapColliders(R, world, map) {
     if (b.r) d.setRotation(eulerToQuat(b.r));
     world.createCollider(d);
   }
+}
+
+// Map pieces that can disappear: explosive barrels and trapdoors. Returns their colliders
+// so the game can switch them off and on (server: authoritative, client: for prediction).
+export function buildDynamic(R, world, map) {
+  const mk = (b) => {
+    const d = (b.shape === 'cyl' ? R.ColliderDesc.cylinder(b.s[1] / 2, b.s[0] / 2) : R.ColliderDesc.cuboid(b.s[0] / 2, b.s[1] / 2, b.s[2] / 2))
+      .setTranslation(b.p[0], b.p[1], b.p[2])
+      .setCollisionGroups(groups(GROUP_WORLD, 0xffff))
+      .setFriction(0.8);
+    return world.createCollider(d);
+  };
+  return {
+    barrels: map.barrels.map((b) => mk({ p: [b.p[0], b.p[1] + 0.55, b.p[2]], s: [0.8, 1.1, 0.8], shape: 'cyl' })),
+    traps: map.trapdoors.map((t) => mk(t)),
+  };
 }
 
 export function makeController(world) {
@@ -78,7 +95,7 @@ export function stepMove(st, input, ctx, opts = {}) {
   const sy = Math.sin(st.yaw), cy = Math.cos(st.yaw);
   const wx = fx * cy + fz * sy;
   const wz = -fx * sy + fz * cy;
-  const speed = (crouch ? PLAYER.crouchSpeed : (b & BTN.SPRINT) ? PLAYER.sprintSpeed : PLAYER.walkSpeed) * (opts.speedMul ?? 1);
+  const speed = (crouch ? PLAYER.crouchSpeed : (b & BTN.SPRINT) ? PLAYER.sprintSpeed : PLAYER.walkSpeed) * (opts.speedMul ?? 1) * MODS.speed;
 
   // friction (ground only), then accelerate toward wish velocity
   if (grounded) {
@@ -98,12 +115,24 @@ export function stepMove(st, input, ctx, opts = {}) {
   }
 
   if (grounded && (b & BTN.JUMP) && !opts.frozen) {
-    st.vy = PLAYER.jumpVel;
+    st.vy = PLAYER.jumpVel * MODS.jump;
   }
-  st.vy -= PLAYER.gravity * (opts.gravityMul ?? 1) * DT;
+  st.vy -= PLAYER.gravity * (opts.gravityMul ?? 1) * MODS.gravity * DT;
   if (st.vy < -PLAYER.maxFall) st.vy = -PLAYER.maxFall;
 
-  const desired = { x: st.vx * DT, y: st.vy * DT, z: st.vz * DT };
+  // fans blow you around (acceleration), conveyor belts carry you (only while standing on them)
+  let beltX = 0, beltZ = 0;
+  const push = ctx.push;
+  if (push) {
+    const feet = st.y - PLAYER.halfHeight - PLAYER.radius;
+    for (const z of push) {
+      if (st.x < z.min[0] || st.x > z.max[0] || st.z < z.min[2] || st.z > z.max[2] || feet < z.min[1] || feet > z.max[1]) continue;
+      if (z.belt) { if (grounded) { beltX += z.v[0]; beltZ += z.v[2]; } }
+      else { st.vx += z.v[0] * DT; st.vy += z.v[1] * DT; st.vz += z.v[2] * DT; }
+    }
+  }
+
+  const desired = { x: (st.vx + beltX) * DT, y: st.vy * DT, z: (st.vz + beltZ) * DT };
   ctx.cc.computeColliderMovement(ctx.col, desired, undefined, MOVE_FILTER);
   const m = ctx.cc.computedMovement();
   st.x += m.x; st.y += m.y; st.z += m.z;
@@ -169,5 +198,9 @@ export function stepMove(st, input, ctx, opts = {}) {
 const q = (v) => Math.round(v * 10000) / 10000;
 
 export function eyeHeight(st) {
-  return st.flags & PF.CROUCH ? PLAYER.crouchEyeOffset : PLAYER.eyeOffset;
+  const e = st.flags & PF.CROUCH ? PLAYER.crouchEyeOffset : PLAYER.eyeOffset;
+  if (MODS.giant === 1) return e;
+  // giants: same feet, everything above them scaled up
+  const feet = PLAYER.halfHeight + PLAYER.radius;
+  return (feet + e) * MODS.giant - feet;
 }

@@ -1,7 +1,7 @@
 // Every message that crosses the wire is defined here. Messages are JSON
 // objects with a short `t` (type) field. Keep it boring and greppable.
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 // Client -> Server
 export const C2S = {
@@ -31,6 +31,8 @@ export const S2C = {
   CRATES: 'crates',   // { crates: [0|1...] }  which mystery crates are currently there
   HAZ: 'haz',         // { h: [[id, x, y, z], ...] }  banana peels lying on the floor
   LOOKS: 'looks',     // { l: [[id, hats[], marks[], alias, lookFlags, nemesisId], ...] }  see LF
+  MATCHEV: 'mev',     // { e: eventId|null, ph: 'warn'|'on'|'off', at: serverMs it starts, dur: s, ropes?: [[a,b]...] }  random match event
+  WORLD: 'world',     // { b: [0|1...], d: [0|1...] }  explosive barrels standing / trapdoors open
 };
 
 // Per-player look flags inside S2C.LOOKS
@@ -45,8 +47,8 @@ export const LF = {
 export const EV = {
   SHOT: 'shot',       // { id, w, o, e?: [end...] }   someone fired (tracers/sound for others)
   SWING: 'swing',     // { id }                        frying pan swing
-  HIT: 'hit',         // { a, v, d, w, p, back?, big? } attacker a damaged victim v by d (w: weapon | 'fall' | 'kick')
-  KILL: 'kill',       // { a, v, w, how, r }           how: 'normal'|'back'|'self'|'void'|'fall'; r: random 0..1 for feed text
+  HIT: 'hit',         // { a, v, d, w, p, back?, big? } attacker a damaged victim v by d (w: weapon | 'kick' | 'lava' | 'printer' | 'barrel')
+  KILL: 'kill',       // { a, v, w, how, r }           how: 'normal'|'back'|'self'|'void'|'lava'|'trap'; r: random 0..1 for feed text
   BOOM: 'boom',       // { id, p, r }                  egg exploded at p with splash radius r
   SPAWN: 'spawn',     // { id }                        respawned
   PICKUP: 'pickup',   // { id, w, i }                  player id took weapon w from pedestal i
@@ -68,6 +70,9 @@ export const EV = {
   HATS: 'hats',       // { a, v, n }                   a stole n hats from v
   UNDERDOG: 'underdog', // { id }                      id is the new underdog (last place)
   EMOTE: 'emote',     // { id, e }                     taunt 1..4
+  TRAP: 'trap',       // { id, i }                     trapdoor i opened under the leader id
+  PRINT: 'print',     // { i }                         printer i spat out a sheet of paper
+  ROPE: 'rope',       // { a, b }                      (friendship) the rope between a and b snapped tight
 };
 
 // Input button bitmask

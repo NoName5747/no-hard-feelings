@@ -88,6 +88,7 @@ function gym() {
   return {
     id: 'gym',
     name: 'Sweaty Gym',
+    lava: [-0.5, 0.9],
     sky: '#9fe3ff',
     fog: ['#9fe3ff', 30, 80],
     boxes,
@@ -231,6 +232,7 @@ function backyard() {
     fog: ['#bfe8ff', 70, 190],
     viewDist: 230,
     killY: -25,
+    lava: [-3, 0.9],
     boxes,
     spawns: [
       sp(-44, -34), sp(-44, 30), sp(-32, 0), sp(-20, -20), sp(-8, 14), sp(0, -20),
@@ -336,6 +338,7 @@ function megastore() {
   return {
     id: 'megastore',
     name: 'Bargain Megastore',
+    lava: [-0.5, 1.1],     // ground floor only: everyone runs upstairs
     sky: '#d8d4cc',
     fog: ['#d8d4cc', 60, 150],
     groundLight: '#b4aea4',
@@ -365,6 +368,249 @@ function megastore() {
   };
 }
 
+// A floor slab (top at y) covering x0..x1, z0..z1 except for rectangular holes [[x0,x1,z0,z1], ...].
+function floorWithHoles(boxes, x0, x1, z0, z1, holes, y, color, thick = 1, tag = 'floor') {
+  const xs = [...new Set([x0, x1, ...holes.flatMap((h) => [h[0], h[1]])])].sort((a, b) => a - b);
+  const zs = [...new Set([z0, z1, ...holes.flatMap((h) => [h[2], h[3]])])].sort((a, b) => a - b);
+  for (let i = 0; i < xs.length - 1; i++) {
+    // merge cells along z into strips to keep the box count down
+    let start = null;
+    for (let j = 0; j <= zs.length - 1; j++) {
+      const inHole = j < zs.length - 1 && holes.some((h) => xs[i] >= h[0] && xs[i + 1] <= h[1] && zs[j] >= h[2] && zs[j + 1] <= h[3]);
+      const open = j < zs.length - 1 && !inHole;
+      if (open && start === null) start = zs[j];
+      if (!open && start !== null) {
+        const zEnd = zs[j];
+        boxes.push(B((xs[i] + xs[i + 1]) / 2, y - thick / 2, (start + zEnd) / 2, xs[i + 1] - xs[i], thick, zEnd - start, color, { tag }));
+        start = null;
+      }
+    }
+  }
+}
+
+// Dark shaft walls under a hole, so a pit looks like a pit.
+function pitWalls(boxes, x0, x1, z0, z1, top, depth, color = '#2a2a30') {
+  const y = top - depth / 2 - 0.01;
+  boxes.push(B((x0 + x1) / 2, y, z0 - 0.1, x1 - x0 + 0.4, depth, 0.2, color));
+  boxes.push(B((x0 + x1) / 2, y, z1 + 0.1, x1 - x0 + 0.4, depth, 0.2, color));
+  boxes.push(B(x0 - 0.1, y, (z0 + z1) / 2, 0.2, depth, z1 - z0, color));
+  boxes.push(B(x1 + 0.1, y, (z0 + z1) / 2, 0.2, depth, z1 - z0, color));
+}
+
+// An office: cubicles, a boss with a trapdoor in front of his desk, printers that shoot paper,
+// a mailroom conveyor belt that feeds people into the shredder, a break room and a restroom.
+function office() {
+  const boxes = [];
+  const W = 48, D = 36, H = 4.2;
+  const wall = '#c9c3a8', carpet = '#6f7f8f', part = '#8a96a8', desk = '#b98b5a';
+  const TRAP = [-19, -17, -11, -9], SHRED = [20, 23, 12.5, 15.5];
+  floorWithHoles(boxes, -W / 2, W / 2, -D / 2, D / 2, [TRAP, SHRED], 0, carpet);
+  pitWalls(boxes, ...TRAP, 0, 6);
+  pitWalls(boxes, ...SHRED, 0, 4, '#3a3a40');
+  for (let i = 0; i < 6; i++) boxes.push(B(20.3 + i * 0.5, -2.2, 14, 0.12, 0.5, 3, '#9aa0a8', { solid: false, r: [0.6, 0, 0] }));  // shredder teeth
+  boxes.push(B(0, H / 2, -D / 2 - 0.5, W + 2, H, 1, wall));
+  boxes.push(B(0, H / 2, D / 2 + 0.5, W + 2, H, 1, wall));
+  boxes.push(B(-W / 2 - 0.5, H / 2, 0, 1, H, D, wall));
+  boxes.push(B(W / 2 + 0.5, H / 2, 0, 1, H, D, wall));
+  boxes.push(B(0, H + 0.25, 0, W + 2, 0.5, D + 2, '#e8e6df', { tag: 'ceiling' }));
+  // ceiling lights (visual)
+  for (let x = -18; x <= 18; x += 9) for (let z = -12; z <= 12; z += 8) boxes.push(B(x, H - 0.02, z, 2.4, 0.04, 0.6, '#fffbe8', { solid: false }));
+  // main aisle carpet stripe (visual)
+  boxes.push(B(2, 0.01, 0, 26, 0.02, 3, '#5b6977', { solid: false }));
+
+  // ---- cubicle farm: 4 x 2 blocks of cubicles, x -10..14, z -14..-3 and 3..14 ----
+  for (const zc of [-8.5, 8.5]) {
+    for (let i = 0; i < 4; i++) {
+      const x = -8 + i * 6;
+      const open = zc < 0 ? 1 : -1;   // opening faces the main aisle
+      boxes.push(B(x, 0.65, zc - open * 2.5, 5, 1.3, 0.12, part));      // back
+      boxes.push(B(x - 2.5, 0.65, zc, 0.12, 1.3, 5, part));             // sides
+      boxes.push(B(x + 2.5, 0.65, zc, 0.12, 1.3, 5, part));
+      boxes.push(B(x, 0.725, zc - open * 1.7, 3.6, 0.1, 1.4, desk));    // desk top (y 0.775)
+      boxes.push(B(x - 1.6, 0.36, zc - open * 1.7, 0.1, 0.72, 1.2, '#555'));
+      boxes.push(B(x + 1.6, 0.36, zc - open * 1.7, 0.1, 0.72, 1.2, '#555'));
+      boxes.push(B(x, 1.05, zc - open * 2.05, 0.9, 0.55, 0.08, '#222'));  // monitor
+      boxes.push(B(x, 1.05, zc - open * 2.0, 0.8, 0.45, 0.02, ['#3b8bff', '#3bff6f', '#ff3bf0', '#ffe03b'][(i + (zc > 0 ? 2 : 0)) % 4], { solid: false }));
+      boxes.push(B(x + 0.6, 0.25, zc - open * 0.6, 0.6, 0.5, 0.6, '#333'));   // chair
+    }
+  }
+  // ---- boss office (north-west), glass walls, a big desk and THE trapdoor ----
+  boxes.push(B(-12, 1.6, -13, 0.15, 3.2, 10, '#bfe6ff', { tag: 'net' }));            // glass wall (east side), door gap at z -8..-6
+  boxes.push(B(-18, 1.6, -6, 12, 3.2, 0.15, '#bfe6ff', { tag: 'net' }));             // glass wall (south side), gap via x -12..-13
+  boxes.push(B(-18, 0.45, -14.5, 5, 0.9, 1.6, '#5a3a22'));                            // boss desk
+  boxes.push(B(-18, 0.6, -16.5, 1.2, 1.2, 1.0, '#222'));                              // boss chair
+  // fancy rug, cut around the trapdoor (which is rug-coloured: nobody suspects a rug)
+  for (const [x, z, w, d] of [[-20.25, -12, 2.5, 7], [-15.75, -12, 2.5, 7], [-18, -13.25, 2, 4.5], [-18, -8.75, 2, 0.5]]) {
+    boxes.push(B(x, 0.01, z, w, 0.02, d, '#8a2a3a', { solid: false }));
+  }
+  boxes.push(B(-23.4, 1.3, -12, 0.2, 1.4, 2.2, '#3b8bff', { solid: false }));         // motivational poster
+  // ---- restroom (west), one toilet for dunking ----
+  boxes.push(B(-18, 1.6, -1, 12, 3.2, 0.15, wall));                                  // wall between boss office and restroom row
+  boxes.push(B(-15, 1.6, 4, 0.15, 3.2, 3, wall));                                    // restroom east wall stub (door at z 0..2.5)
+  // ---- break room (south-west) ----
+  boxes.push(B(-18, 1.6, 6, 12, 3.2, 0.15, wall));
+  boxes.push(B(-23.2, 0.9, 10, 1.0, 1.8, 1.2, '#e8e8e8'));                           // fridge
+  boxes.push(B(-23.2, 0.95, 14, 1.0, 1.9, 1.4, '#d8282a'));                          // vending machine
+  boxes.push(B(-17, 0.375, 12, 3, 0.75, 1.6, '#e0d0b0'));                            // table
+  boxes.push(B(-14, 0.5, 16.9, 0.6, 1.0, 0.6, '#d0d8e0', { shape: 'cyl' }));         // water cooler base
+  boxes.push(B(-14, 1.25, 16.9, 0.5, 0.5, 0.5, '#7fc8ff', { shape: 'cyl' }));        // water cooler bottle
+  // ---- printers (east): they shoot paper down the aisles ----
+  boxes.push(B(23.3, 0.5, -12, 1.2, 1.0, 1.4, '#e6e6e6'));
+  boxes.push(B(23.3, 0.5, 0, 1.2, 1.0, 1.4, '#e6e6e6'));
+  boxes.push(B(22.6, 0.75, -12, 0.1, 0.1, 0.9, '#222', { solid: false }));
+  boxes.push(B(22.6, 0.75, 0, 0.1, 0.1, 0.9, '#222', { solid: false }));
+  // ---- mailroom (south-east): a fan blows you onto the conveyor, the conveyor feeds the shredder ----
+  boxes.push(B(16.5, 0.1, 14, 7, 0.2, 2.4, '#2b2b2b', { tag: 'conveyor', v: [3.5, 0] }));
+  boxes.push(B(16.5, 0.35, 12.7, 7, 0.3, 0.15, '#ffd21f', { solid: false }));
+  boxes.push(B(16.5, 0.35, 15.3, 7, 0.3, 0.15, '#ffd21f', { solid: false }));
+  boxes.push(B(21.5, 2.2, 17.85, 3, 0.6, 0.1, '#ff3b3b', { solid: false }));         // red "SHREDDER" sign strip on the wall
+  boxes.push(B(9.4, 0.7, 14, 0.6, 1.4, 1.6, '#444'));                                // the fan housing
+  boxes.push(B(15, 0.6, 17.2, 2, 1.2, 1.2, '#c9772e'));                              // parcels
+  boxes.push(B(12, 0.5, 17.3, 1, 1, 1, '#c9772e'));
+  boxes.push(B(12, 1.4, 17.3, 0.8, 0.8, 0.8, '#b8682a', { r: [0, 0.4, 0] }));
+  // filing cabinets for cover along the aisle
+  for (const [x, z] of [[-6, -2.6], [6, 2.6], [14, -2.6]]) boxes.push(B(x, 0.7, z, 1.2, 1.4, 0.8, '#7a8290'));
+
+  const bins = [
+    dunker(boxes, 'bin', -6, 0, 3),
+    dunker(boxes, 'bin', 12, 0, -3.5),
+    dunker(boxes, 'bin', 20, 0, 6),
+    dunker(boxes, 'toilet', -22.6, 0, 2.5, 'w'),
+  ];
+  return {
+    id: 'office',
+    name: 'Cubicle Hell',
+    sky: '#e8e6df',
+    fog: ['#e8e6df', 30, 70],
+    groundLight: '#c8c2b4',
+    killY: -15,
+    lava: [-0.5, 0.55],     // desks (0.78) are safe
+    boxes,
+    spawns: [
+      [-8, 0, 0], [8, 0, 0], [20, 0, -4], [-20, 0, 9], [0, 0, -12.5], [5, 0, 13.5], [-16, 0, -8], [20, 0, -16],
+    ].map(([x, y, z]) => [x, y, z, Math.atan2(x - 2, z)]),
+    pedestals: [
+      { p: [2, 0, 0], w: 'yeet', respawn: 25 },
+      { p: [-20, 0, -8.5], w: 'bucket', respawn: 20 },
+      { p: [18, 0, -6], w: 'blower', respawn: 20 },
+      { p: [-10.5, 0, 16], w: 'sticky', respawn: 15 },
+      { p: [11, 0, -16], w: 'magnet', respawn: 20 },
+      { p: [-3, 0, 16.5], w: 'banana', respawn: 20 },
+      { p: [-3, 0, -16.5], w: 'plunger', respawn: 20 },
+    ],
+    medkits: [{ p: [-12.6, 0, 16.6] }, { p: [22, 0, -17] }],
+    crates: [{ p: [12, 0, 4] }, { p: [-20, 0, 3] }],
+    printers: [{ p: [22.4, 0.8, -12], dir: [-1, 0] }, { p: [22.4, 0.8, 0], dir: [-1, 0] }],
+    fans: [{ p: [9.7, 0.7, 14], dir: [1, 0], len: 10, w: 2.6, h: 2.2, push: 34, r: 0.6 }],
+    barrels: [{ p: [-10, 0, -1.5] }, { p: [16, 0, 4] }, { p: [3, 0, 15.5] }, { p: [-22.5, 0, -3] }],
+    trapdoors: [{ p: [(TRAP[0] + TRAP[1]) / 2, -0.1, (TRAP[2] + TRAP[3]) / 2], s: [TRAP[1] - TRAP[0], 0.2, TRAP[3] - TRAP[2]], c: '#8a2a3a' }],   // rug-coloured
+    bins,
+  };
+}
+
+// Rooftops at different heights with planks between them, fans that blow you off,
+// a water tower, a billboard sniper nest, and a long way down to the street.
+function rooftop() {
+  const boxes = [];
+  const tar = '#5d5a63', facade = '#8b6f5e', facade2 = '#6f7f95', facade3 = '#9c8a6a', facade4 = '#7a6a8a';
+  const HATCH = [-7, -5, -7, -5];
+  const STREET = -40;
+  // building A: main roof, top y 0, x -20..10, z -14..14, with a roof hatch (the leader trapdoor)
+  floorWithHoles(boxes, -20, 10, -14, 14, [HATCH], 0, tar, 1);
+  pitWalls(boxes, ...HATCH, 0, 8, '#1d1b22');
+  // the building under it is hollow (so the hatch is a long way down)
+  const ah = -STREET - 1, ay = (STREET - 1) / 2;
+  boxes.push(B(-5, ay, -13.7, 30, ah, 0.6, facade));
+  boxes.push(B(-5, ay, 13.7, 30, ah, 0.6, facade));
+  boxes.push(B(-19.7, ay, 0, 0.6, ah, 27.4, facade));
+  boxes.push(B(9.7, ay, 0, 0.6, ah, 27.4, facade));
+  // building B: taller, top y 3, x 16..32, z -12..4
+  boxes.push(B(24, 2.5, -4, 16, 1, 16, tar, { tag: 'floor' }));
+  boxes.push(B(24, (STREET + 2) / 2, -4, 16, -STREET + 2 - 0.02, 16, facade2));
+  // building C: lower, top y -3, x 14..30, z 10..26
+  boxes.push(B(22, -3.5, 18, 16, 1, 16, tar, { tag: 'floor' }));
+  boxes.push(B(22, (STREET - 4) / 2, 18, 16, -STREET - 4 - 0.02, 16, facade3));
+  // building D: billboard roof, top y 6, x -34..-24, z -8..8
+  boxes.push(B(-29, 5.5, 0, 10, 1, 16, tar, { tag: 'floor' }));
+  boxes.push(B(-29, (STREET + 5) / 2, 0, 10, -STREET + 5 - 0.02, 16, facade4));
+  // the street, far below (you will not survive the trip)
+  boxes.push(B(0, STREET, 0, 220, 0.2, 220, '#3a3a40', { solid: false }));
+  for (let i = -5; i <= 5; i++) boxes.push(B(i * 18, STREET + 0.12, 40, 8, 0.02, 0.6, '#ffffff', { solid: false }));
+  // planks between roofs
+  const up = Math.atan2(3, 6);
+  boxes.push(B(13, 1.5, -6, 6.7, 0.2, 1.4, '#a0703a', { r: [0, 0, up] }));              // A -> B (up)
+  const down = Math.atan2(3, 4);
+  boxes.push(B(12, -1.5, 12, 5, 0.2, 1.4, '#a0703a', { r: [0, 0, -down] }));            // A -> C (down)
+  boxes.push(B(20, 0, 7, 1.4, 0.2, 8.6, '#a0703a', { r: [Math.atan2(6, 6), 0, 0] }));    // C -> B (steep!)
+  // bounce pads: A -> billboard roof, C -> back up to A
+  boxes.push(B(-17.5, 0.1, 0, 2, 0.2, 2, '#ff3bf0', { tag: 'bounce', v: 17.5 }));    // run west off it to reach the billboard
+  boxes.push(B(15.2, -2.9, 16.5, 2, 0.2, 2, '#ff3bf0', { tag: 'bounce', v: 15.5 }));  // run west off it to get back up
+  // low parapets on a few edges (only a few: this map is about falling)
+  boxes.push(B(-5, 0.25, -14.2, 30, 0.5, 0.4, '#8a8590'));
+  boxes.push(B(17.5, 3.25, 4.2, 3, 0.5, 0.4, '#8a8590'));    // gap at x 19..21 for the plank
+  boxes.push(B(26.5, 3.25, 4.2, 11, 0.5, 0.4, '#8a8590'));
+  // AC units with big fans (they blow you toward the edges, obviously)
+  boxes.push(B(5, 0.7, 7.5, 2.2, 1.4, 2.2, '#b8bcc4'));
+  boxes.push(B(-12, 0.7, 9, 2.2, 1.4, 2.2, '#b8bcc4'));
+  boxes.push(B(26, 3.7, -9.5, 2.2, 1.4, 2.2, '#b8bcc4'));
+  // water tower on A: four legs, a tank, and a crate staircase up to its top
+  for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) boxes.push(B(2 + dx * 1.3, 1.5, -9 + dz * 1.3, 0.25, 3, 0.25, '#5a4a3a'));
+  boxes.push(B(2, 4.5, -9, 4, 3, 4, '#8b5a3a', { shape: 'cyl' }));
+  boxes.push(B(2, 6.15, -9, 4.4, 0.3, 4.4, '#6b4a2a', { shape: 'cyl' }));
+  boxes.push(B(-2.5, 0.6, -12, 1.2, 1.2, 1.2, '#c9772e'));
+  boxes.push(B(-2.5, 1.2, -10.6, 1.2, 2.4, 1.2, '#c9772e'));
+  boxes.push(B(-2.5, 1.8, -9.2, 1.2, 3.6, 1.2, '#c9772e'));
+  boxes.push(B(-1.0, 2.45, -9.0, 1.2, 4.9, 1.2, '#b8682a'));
+  // billboard on D (cover for the sniper)
+  boxes.push(B(-33.5, 9, 0, 0.4, 5, 14, '#ffe03b'));
+  boxes.push(B(-33.2, 9, 0, 0.05, 3.6, 12, '#ff3b3b', { solid: false }));
+  for (const z of [-5, 5]) boxes.push(B(-33.5, 6.75, z, 0.3, 1.5, 0.3, '#444'));
+  // roof clutter for cover
+  boxes.push(B(-14, 0.5, -8, 3, 1, 1.5, '#7a7680'));         // vent box
+  boxes.push(B(-4, 0.9, 6, 1.2, 1.8, 1.2, '#9aa0a8', { shape: 'cyl' }));
+  boxes.push(B(28, 3.75, 0, 2, 1.5, 2, '#7a7680'));          // stairwell hut on B
+  boxes.push(B(18, -2.25, 14, 2, 1.5, 1.2, '#7a7680'));
+
+  const bins = [
+    dunker(boxes, 'dumpster', 25, -3, 22),
+    dunker(boxes, 'bin', 8, 0, -12.5),
+    dunker(boxes, 'bin', -18.5, 0, 12.5),
+  ];
+  return {
+    id: 'rooftop',
+    name: 'Rooftop Rumble',
+    sky: '#ffb37a',
+    fog: ['#ffb37a', 70, 220],
+    viewDist: 250,
+    killY: -20,
+    lava: [-12, 0.6],     // the main roof floods; the tall roofs and the water tower are safe
+    boxes,
+    spawns: [
+      [-12, 0, -4], [6, 0, 2], [-8, 0, 10], [0, 0, -2], [22, 3, -6], [29, 3, 2], [20, -3, 24], [27, -3, 13],
+    ].map(([x, y, z]) => [x, y, z, Math.atan2(x - 2, z)]),
+    pedestals: [
+      { p: [-29, 6, -4], w: 'sniper', respawn: 25 },
+      { p: [2, 6.3, -9], w: 'yeet', respawn: 25 },
+      { p: [20, 3, -1], w: 'blower', respawn: 20 },
+      { p: [-10, 0, 3], w: 'magnet', respawn: 20 },
+      { p: [24, -3, 15], w: 'plunger', respawn: 20 },
+      { p: [6, 0, -4], w: 'banana', respawn: 20 },
+      { p: [-16, 0, -12], w: 'ball', respawn: 25 },
+      { p: [30, 3, -11], w: 'bucket', respawn: 20 },
+    ],
+    medkits: [{ p: [-26, 6, 6] }, { p: [16, -3, 12] }, { p: [9, 0, 12] }],
+    crates: [{ p: [-2, 0, 12] }, { p: [22, 3, -11] }],
+    fans: [
+      { p: [5, 0.7, 8.7], dir: [0, 1], len: 8, w: 2.4, h: 2.4, push: 38, r: 0.9 },
+      { p: [-13.2, 0.7, 9], dir: [-1, 0], len: 9, w: 2.4, h: 2.4, push: 38, r: 0.9 },
+      { p: [26, 3.7, -10.7], dir: [0, -1], len: 6, w: 2.4, h: 2.4, push: 38, r: 0.9 },
+    ],
+    barrels: [{ p: [-6, 0, 0] }, { p: [8, 0, 8] }, { p: [18, 3, -10] }, { p: [16.5, -3, 20] }, { p: [-27, 6, 5] }],
+    trapdoors: [{ p: [(HATCH[0] + HATCH[1]) / 2, -0.1, (HATCH[2] + HATCH[3]) / 2], s: [HATCH[1] - HATCH[0], 0.2, HATCH[3] - HATCH[2]], c: tar }],
+    bins,
+  };
+}
+
 // Derived gameplay data (pads, water) for the movement code.
 function finish(m) {
   m.pads = m.boxes.filter((b) => b.tag === 'bounce').map((b) => ({ p: b.p, s: b.s, v: b.v }));
@@ -376,10 +622,33 @@ function finish(m) {
   m.medkits = m.medkits || [];
   m.crates = m.crates || [];
   m.bins = m.bins || [];
+  m.printers = m.printers || [];
+  m.fans = m.fans || [];
+  m.barrels = m.barrels || [];
+  m.trapdoors = m.trapdoors || [];
+  m.lava = m.lava || [-1, 0.9];
+  // push zones for the movement code: conveyor belts (carry you while you stand on them) and fan wind
+  m.push = [
+    ...m.boxes.filter((b) => b.tag === 'conveyor').map((b) => {
+      const top = b.p[1] + b.s[1] / 2;
+      return { belt: true, min: [b.p[0] - b.s[0] / 2, top - 0.3, b.p[2] - b.s[2] / 2], max: [b.p[0] + b.s[0] / 2, top + 0.3, b.p[2] + b.s[2] / 2], v: [b.v[0], 0, b.v[1]] };
+    }),
+    ...m.fans.map((f) => {
+      const [dx, dz] = f.dir;
+      const x0 = f.p[0], z0 = f.p[2], x1 = x0 + dx * f.len, z1 = z0 + dz * f.len;
+      const hw = f.w / 2;
+      return {
+        belt: false,
+        min: [Math.min(x0, x1) - (dx ? 0 : hw), f.p[1] - f.h / 2 - 0.5, Math.min(z0, z1) - (dz ? 0 : hw)],
+        max: [Math.max(x0, x1) + (dx ? 0 : hw), f.p[1] + f.h / 2, Math.max(z0, z1) + (dz ? 0 : hw)],
+        v: [dx * f.push, 2, dz * f.push],
+      };
+    }),
+  ];
   return m;
 }
 
-export const MAPS = { gym: finish(gym()), backyard: finish(backyard()), megastore: finish(megastore()) };
+export const MAPS = { gym: finish(gym()), backyard: finish(backyard()), megastore: finish(megastore()), office: finish(office()), rooftop: finish(rooftop()) };
 export const DEFAULT_MAP = 'gym';
 
 export function eulerToQuat([x, y, z]) {

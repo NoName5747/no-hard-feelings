@@ -8,6 +8,8 @@ import { simulateInput } from '../shared/sim.js';
 import { WEAPONS, MAX_HP, RESPAWN_TICKS, START_SLOTS, CRATE_LOOT, initWeaponState } from '../shared/weapons-config.js';
 import { WeaponSystem } from './weapons.js';
 import { Bullying } from './bullying.js';
+import { Hazards } from './hazards.js';
+import { MatchEvents } from './events.js';
 import { createWorld } from './physics.js';
 
 const PALETTE = ['#ff3b3b', '#3bff6f', '#3b8bff', '#ffe03b', '#ff3bf0', '#3bf7ff', '#ff9a3b', '#a03bff', '#b6ff3b', '#ff6f9f'];
@@ -34,6 +36,8 @@ export class Game {
     this.scoresDirty = false;
     this.weapons = new WeaponSystem(this);
     this.bully = new Bullying(this);
+    this.hazards = new Hazards(this);
+    this.matchEv = new MatchEvents(this);
     this.loadMap(DEFAULT_MAP);
   }
 
@@ -47,8 +51,11 @@ export class Game {
     this.map = MAPS[id];
     if (this.world) this.world.free();
     this.world = createWorld(this.R, this.map);
+    this.hazards.load(this.map, this.world);
+    this.world.step();
     this.cc = makeController(this.world);
     this.weapons.reset();
+    this.matchEv.reset();
     this.killY = this.map.killY ?? PLAYER.killY;
     this.peds = this.map.pedestals.map(() => ({ ready: true, at: 0 }));
     this.kits = this.map.medkits.map(() => ({ ready: true, at: 0 }));
@@ -72,7 +79,7 @@ export class Game {
     }
     this.bully.resetMatch();
     this.events = [];
-    this.broadcast(S2C.MAP, { map: id, peds: this.pedState(), kits: this.kitState(), crates: this.crateState() });
+    this.broadcast(S2C.MAP, { map: id, peds: this.pedState(), kits: this.kitState(), crates: this.crateState(), world: this.hazards.state(), mev: this.matchEv.state() });
     this.scoresDirty = true;
     console.log(`[map] switched to ${this.map.name}`);
   }
@@ -311,6 +318,7 @@ export class Game {
     this.send(p, S2C.WELCOME, {
       version: PROTOCOL_VERSION,
       id, hostId: this.hostId, tick: this.tick, time: this.now(), map: this.mapId, peds: this.pedState(), kits: this.kitState(), crates: this.crateState(), haz: this.hazState(), looks: this.bully.looks(),
+      world: this.hazards.state(), mev: this.matchEv.state(),
       maps: Object.values(MAPS).map((m) => ({ id: m.id, name: m.name })),
       players: [...this.players.values()].map(info),
     });
@@ -343,6 +351,7 @@ export class Game {
     p.col.setTranslation({ x: st.x, y: st.y, z: st.z });
     p.history = [];
     p.teleported = true; // tells the client to snap instead of smoothing
+    p.trapped = 0;
     this.bully.onRespawn(p);
   }
 
@@ -405,7 +414,7 @@ export class Game {
     this.tick++;
     const tm = this.now();
     for (const p of this.players.values()) {
-      const ctx = { cc: this.cc, col: p.col, pads: this.map.pads, zones: this.map.zones };
+      const ctx = { cc: this.cc, col: p.col, pads: this.map.pads, zones: this.map.zones, push: this.map.push };
       let n = 0;
       // Inputs arrive in bursts (network/timer jitter). Consume them at a steady pace so other
       // players see you move smoothly, but speed up when a backlog builds so latency stays low.
@@ -432,7 +441,8 @@ export class Game {
       if (p.st.y < this.killY) {
         if (!p.dead) {
           const lh = p.lastHit && this.tick - p.lastHit.tick < LAST_HIT_CREDIT_TICKS ? this.players.get(p.lastHit.id) : null;
-          this.kill(p, lh || null, lh ? p.lastHit.w : 'void', 'void');
+          if (p.trapped && this.tick - p.trapped < 6 * TICK_RATE && !lh) this.kill(p, null, 'trap', 'trap');   // the leader's trapdoor: no penalty, just shame
+          else this.kill(p, lh || null, lh ? p.lastHit.w : 'void', 'void');
         }
         // park the body somewhere harmless until respawn
         p.st.y = this.killY; p.st.vy = 0; p.st.vx = 0; p.st.vz = 0;
@@ -446,6 +456,8 @@ export class Game {
       p.history.push({ tm, x: p.st.x, y: p.st.y, z: p.st.z, yaw: p.st.yaw, flags: p.st.flags });
       while (p.history.length && p.history[0].tm < tm - HISTORY_MS) p.history.shift();
     }
+    this.matchEv.step();
+    this.hazards.step();
     this.bully.step();
     this.kickCorpses();
     this.stepMedkits();

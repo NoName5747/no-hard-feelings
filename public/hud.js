@@ -122,6 +122,16 @@ export class Hud {
 
   deathTimer(s) { $('deathTimer').textContent = s > 0 ? `Respawning in ${s.toFixed(1)}...` : ''; }
 
+  // Match event pill at the top: html or null to hide. warn = flashing countdown style
+  eventBar(html, warn = false) {
+    const el = $('mev');
+    if (!html) { el.classList.add('hidden'); this.mevHtml = null; return; }
+    el.classList.remove('hidden');
+    el.classList.toggle('warn', warn);
+    if (html !== this.mevHtml) { el.innerHTML = html; this.mevHtml = html; }
+  }
+  lavaGlow(on) { $('lavaGlow').classList.toggle('hidden', !on); }
+
   banner(text, sub = '', ms = 1300) {
     this.bannerEl.innerHTML = `${esc(text)}${sub ? `<small>${sub}</small>` : ''}`;
     this.bannerEl.classList.add('on');

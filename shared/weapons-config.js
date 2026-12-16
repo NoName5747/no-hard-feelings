@@ -3,6 +3,7 @@
 // must stay deterministic: no Math.random, no wall clock.
 import { BTN } from './protocol.js';
 import { aimDir, rng, v3, norm } from './hitmath.js';
+import { MODS } from './mods.js';
 
 export const WEAPONS = {
   pan: {
@@ -85,6 +86,10 @@ export const WEAPONS = {
     id: 'rename', idx: 12, name: 'Rename Ray', kind: 'hitscan',
     damage: 0, range: 50, cooldown: 60,    // rewrites their name tag until they die. Press N to pick the name
   },
+  paper: {
+    id: 'paper', idx: 13, name: 'Office Printer', kind: 'projectile', hazard: true,   // fired by printers, not players
+    speed: 13, gravity: 0, life: 2.2, radius: 0.25, damage: 8,
+  },
 };
 export const WEAPON_LIST = Object.values(WEAPONS).sort((a, b) => a.idx - b.idx);
 export const weaponByIdx = (i) => WEAPON_LIST[i] || WEAPONS.pan;
@@ -111,6 +116,11 @@ export function stepWeapons(st, b, dead) {
   if (st.cd > 0) st.cd--;
   if (st.mcd > 0) st.mcd--;
   if (dead) return out;
+  if (MODS.pans) {
+    // FRYING PANS ONLY: left click swings the pan too, no guns, no swapping
+    if ((b & (BTN.FIRE | BTN.MELEE)) && st.mcd === 0) { st.mcd = WEAPONS.pan.cooldown; out.melee = true; }
+    return out;
+  }
   if (pressed & BTN.SWAP) {
     st.slot = st.slot ? 0 : 1;
     st.cd = Math.max(st.cd, 15);          // tiny swap delay
