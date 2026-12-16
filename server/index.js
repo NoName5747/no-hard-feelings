@@ -109,10 +109,14 @@ function loop() {
 loop();
 
 server.on('error', (e) => {
-  if (e.code === 'EADDRINUSE') console.error(`\nPort ${PORT} is already in use. Try: PORT=3001 npm start\n`);
-  else console.error(e);
+  if (e.code === 'EADDRINUSE') {
+    console.error(`\n  Port ${PORT} is already in use. Is the game already running in another window?`);
+    console.error('  Close that window (or press Ctrl+C in it), then run npm start again.');
+    console.error('  Or use another port:  PORT=3001 npm start   (PowerShell: $env:PORT=3001; npm start)\n');
+  } else console.error(e);
   process.exit(1);
 });
+wss.on('error', () => {}); // ws re-emits the server's listen error; handled above
 
 server.listen(PORT, '0.0.0.0', () => {
   const ips = [];
