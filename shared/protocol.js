@@ -10,6 +10,7 @@ export const C2S = {
   PING: 'ping',       // { c: clientTimeMs }
   CHAT: 'chat',       // { m: text }
   SET_MAP: 'setmap',  // { map }   host only: switch map (resets the round)
+  CHEAT: 'cheat',     // { c, v?, id?, w? }  host only, and nobody else is told. Shh.
 };
 
 // Server -> Client
@@ -26,6 +27,8 @@ export const S2C = {
   SCORES: 'scores',   // { s: [[id, kills, deaths, points], ...] }
   MAP: 'map',         // { map, peds }  the host switched maps: rebuild everything
   PEDS: 'peds',       // { peds: [0|1...] }  which weapon pedestals currently hold a weapon
+  KITS: 'kits',       // { kits: [0|1...] }  which medkits are currently there
+  CHEATS: 'cheats',   // { god, miss: [ids] }  cheat state, sent to the host only
 };
 
 // Gameplay event kinds inside S2C.EVENTS. Positions are [x,y,z].
@@ -37,6 +40,7 @@ export const EV = {
   BOOM: 'boom',       // { id, p, r }                  egg exploded at p with splash radius r
   SPAWN: 'spawn',     // { id }                        respawned
   PICKUP: 'pickup',   // { id, w, i }                  player id took weapon w from pedestal i
+  HEAL: 'heal',       // { id, i, a }                  player id grabbed medkit i and healed a hp
 };
 
 // Input button bitmask
@@ -64,7 +68,7 @@ export const PF = {
   GROUNDED: 1 << 0,
   CROUCH: 1 << 1,
   DEAD: 1 << 2,
-  RAGDOLL: 1 << 3,     // stunned: flopping around, no control
+  RAGDOLL: 1 << 3,     // flopping around, no control (currently unused: only dead bodies ragdoll)
   SCOPED: 1 << 4,      // looking down a sniper scope (slow walk)
   BOUNCE: 1 << 5,      // launched by a bounce pad: the next landing doesn't hurt
 };

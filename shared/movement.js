@@ -138,12 +138,7 @@ export function stepMove(st, input, ctx, opts = {}) {
     st.flags &= ~PF.BOUNCE;   // pad launches and pools always land softly
   } else if (nowGrounded && !grounded && st.vy < 0) {
     // landed: remember how hard (server turns it into fall damage), splat if it was a lot
-    const v = -st.vy;
-    st.impact = v;
-    if (v > PLAYER.fallStunSpeed && !(st.flags & PF.DEAD)) {
-      st.stun = Math.max(st.stun | 0, PLAYER.fallStunTicks);
-      st.flags |= PF.RAGDOLL;
-    }
+    st.impact = -st.vy;   // only used for the landing thud sound now: falling doesn't hurt
   }
   if (nowGrounded && st.vy < 0) st.vy = 0;
   st.flags = nowGrounded ? st.flags | PF.GROUNDED : st.flags & ~PF.GROUNDED;

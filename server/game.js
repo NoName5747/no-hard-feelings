@@ -15,6 +15,9 @@ const MAX_QUEUE = 120;
 const STARVE_TICKS = 180; // 3 s of silence (frozen/crashed client) before the server moves you itself.
                           // Hidden tabs keep sending inputs, and stepping earlier would fight prediction.
 const LAST_HIT_CREDIT_TICKS = 5 * TICK_RATE; // knocked into the void within 5 s = that player's kill
+const MEDKIT_HEAL = 50;
+const MEDKIT_RESPAWN_TICKS = 20 * TICK_RATE;
+const MEDKIT_RADIUS = 1.2;
 
 export class Game {
   constructor(R) {
@@ -27,6 +30,9 @@ export class Game {
     this.events = [];
     this.scoresDirty = false;
     this.weapons = new WeaponSystem(this);
+    // Host-only secret cheats. Nobody else is ever told about any of this.
+    this.godIds = new Set();    // can't be hurt
+    this.missIds = new Set();   // everything these players shoot misses
     this.loadMap(DEFAULT_MAP);
   }
 
@@ -44,6 +50,7 @@ export class Game {
     this.weapons.reset();
     this.killY = this.map.killY ?? PLAYER.killY;
     this.peds = this.map.pedestals.map(() => ({ ready: true, at: 0 }));
+    this.kits = this.map.medkits.map(() => ({ ready: true, at: 0 }));
     for (const p of this.players.values()) {
       p.col = makePlayerCollider(this.R, this.world, [p.st.x, p.st.y, p.st.z]);
       this.respawn(p);
@@ -60,12 +67,81 @@ export class Game {
       p.queue = [];       // inputs made in the old map make no sense here
     }
     this.events = [];
-    this.broadcast(S2C.MAP, { map: id, peds: this.pedState() });
+    this.broadcast(S2C.MAP, { map: id, peds: this.pedState(), kits: this.kitState() });
     this.scoresDirty = true;
     console.log(`[map] switched to ${this.map.name}`);
   }
 
   pedState() { return this.peds.map((s) => (s.ready ? 1 : 0)); }
+  kitState() { return this.kits.map((s) => (s.ready ? 1 : 0)); }
+
+  // Walk over a medkit to heal (only if you're actually hurt).
+  stepMedkits() {
+    let changed = false;
+    for (let i = 0; i < this.kits.length; i++) {
+      const k = this.kits[i];
+      if (!k.ready) {
+        if (this.tick >= k.at) { k.ready = true; changed = true; }
+        continue;
+      }
+      const m = this.map.medkits[i];
+      for (const p of this.players.values()) {
+        if (p.dead || p.hp >= MAX_HP) continue;
+        const feet = p.st.y - PLAYER.halfHeight - PLAYER.radius;
+        if (Math.hypot(p.st.x - m.p[0], p.st.z - m.p[2]) > MEDKIT_RADIUS || Math.abs(feet - m.p[1]) > 1.2) continue;
+        const a = Math.min(MEDKIT_HEAL, MAX_HP - p.hp);
+        p.hp += a;
+        k.ready = false; k.at = this.tick + MEDKIT_RESPAWN_TICKS;
+        this.event({ k: EV.HEAL, id: p.id, i, a });
+        changed = true;
+        break;
+      }
+    }
+    if (changed) this.broadcast(S2C.KITS, { kits: this.kitState() });
+  }
+
+  // ---------- host cheats (shh) ----------
+  cheat(h, msg) {
+    const target = this.players.get(msg.id | 0);
+    switch (msg.c) {
+      case 'god':
+        if (this.godIds.has(h.id)) this.godIds.delete(h.id); else this.godIds.add(h.id);
+        break;
+      case 'miss':
+        if (!target) return;
+        if (this.missIds.has(target.id)) this.missIds.delete(target.id); else this.missIds.add(target.id);
+        break;
+      case 'give': {
+        const w = WEAPONS[msg.w];
+        if (!w || h.dead) return;
+        const st = h.st;
+        if (st.slots.includes(w.id)) st.slot = st.slots.indexOf(w.id);
+        else st.slots[st.slot] = w.id;
+        st.cd = Math.max(st.cd, 10);
+        break;
+      }
+      case 'heal':
+        if (!h.dead) h.hp = MAX_HP;
+        break;
+      case 'yeet': {
+        // launch someone into orbit. No kill credit, so it just looks like bad luck.
+        if (!target || target.dead) return;
+        const a = Math.random() * Math.PI * 2;
+        target.st.vx += Math.cos(a) * 7; target.st.vz += Math.sin(a) * 7;
+        target.st.vy = 21;
+        target.st.flags &= ~PF.GROUNDED;
+        break;
+      }
+      case 'state':
+        break;
+      default:
+        return;
+    }
+    this.sendCheats(h);
+  }
+  sendCheats(h) {
+    this.send(h, S2C.CHEATS, { god: this.godIds.has(h.id), miss: [...this.missIds] });
+  }
 
   // E near a loaded pedestal: swap the weapon in your hands for it.
   tryPickup(p) {
@@ -127,6 +203,9 @@ export class Game {
           this.setMap(msg.map);
         }
         break;
+      case C2S.CHEAT:
+        if (p.id === this.hostId) this.cheat(p, msg);   // everyone else: silently ignored
+        break;
       case C2S.CHAT: {
         const m = typeof msg.m === 'string' ? msg.m.replace(/[\u0000-\u001f]/g, '').slice(0, 140).trim() : '';
         if (m) this.broadcast(S2C.CHAT, { id: p.id, m });
@@ -139,6 +218,8 @@ export class Game {
     if (!conn.joined) return;
     const p = conn.player;
     this.players.delete(p.id);
+    this.godIds.delete(p.id);
+    this.missIds.delete(p.id);
     if (p.col) this.world.removeCollider(p.col, false);
     this.broadcast(S2C.LEAVE, { id: p.id });
     if (this.hostId === p.id) {
@@ -189,7 +270,7 @@ export class Game {
 
     this.send(p, S2C.WELCOME, {
       version: PROTOCOL_VERSION,
-      id, hostId: this.hostId, tick: this.tick, time: this.now(), map: this.mapId, peds: this.pedState(),
+      id, hostId: this.hostId, tick: this.tick, time: this.now(), map: this.mapId, peds: this.pedState(), kits: this.kitState(),
       maps: Object.values(MAPS).map((m) => ({ id: m.id, name: m.name })),
       players: [...this.players.values()].map(info),
     });
@@ -227,6 +308,9 @@ export class Game {
   // ---------- combat ----------
   /** Hurt someone. attacker may be null (world). opts: {point, knock:{x,y,z}, back} */
   damage(v, attacker, amount, w, opts = {}) {
+    // host cheats: god mode, and jinxed players whose shots never land
+    if (this.godIds.has(v.id) && !v.dead) return;
+    if (attacker && attacker !== v && this.missIds.has(attacker.id)) return;
     const st = v.st;
     let big = false;
     if (opts.knock) {
@@ -235,14 +319,8 @@ export class Game {
       if (k.y > 0) st.vy = Math.max(st.vy, 0) + k.y;
       st.flags &= ~PF.GROUNDED;   // airborne: no ground friction eating the knockback
       // huge hits turn you into a ragdoll for a bit
-      if (Math.hypot(k.x, k.z) >= PLAYER.knockStun || k.y >= 7) {
-        big = true;
-        if (!v.dead) {
-          if (!(st.flags & PF.RAGDOLL)) v.stats.ragdolls++;
-          st.stun = Math.max(st.stun | 0, PLAYER.stunTicks);
-          st.flags |= PF.RAGDOLL;
-        }
-      }
+      // big hits get comic text and hit-stop, but you keep control: only the dead ragdoll
+      if (Math.hypot(k.x, k.z) >= PLAYER.knockStun || k.y >= 7) big = true;
     }
     const pt = opts.point || st;
     const P3 = [r4(pt.x), r4(pt.y), r4(pt.z)];
@@ -298,7 +376,6 @@ export class Game {
         p.ackSeq = inp.seq;
         n++;
         if (pressedE) this.tryPickup(p);
-        if (p.st.impact > PLAYER.fallDamageSpeed) this.fallDamage(p);
       }
       if (n === 0) {
         // Client went quiet (frozen / crashed): keep gravity going so nobody hovers.
@@ -323,6 +400,7 @@ export class Game {
       while (p.history.length && p.history[0].tm < tm - HISTORY_MS) p.history.shift();
     }
     this.kickCorpses();
+    this.stepMedkits();
     for (let i = 0; i < this.peds.length; i++) {
       if (!this.peds[i].ready && this.tick >= this.peds[i].at) {
         this.peds[i].ready = true;
@@ -343,20 +421,12 @@ export class Game {
     if (this.tick % Math.round(TICK_RATE / SNAPSHOT_RATE) === 0) this.sendSnapshot(tm);
   }
 
-  fallDamage(p) {
-    if (p.dead) return;
-    const dmg = (p.st.impact - PLAYER.fallDamageSpeed) * PLAYER.fallDamagePerMs;
-    // if someone launched you recently, the floor was their accomplice
-    const lh = p.lastHit && this.tick - p.lastHit.tick < LAST_HIT_CREDIT_TICKS ? this.players.get(p.lastHit.id) : null;
-    this.damage(p, lh || p, dmg, 'fall', { point: { x: p.st.x, y: p.st.y - PLAYER.halfHeight - PLAYER.radius, z: p.st.z }, how: 'fall' });
-  }
-
-  // Running into a corpse (or a ragdolled friend) punts it.
+  // Running into a corpse punts it.
   kickCorpses() {
     for (const v of this.players.values()) {
-      if (!(v.dead || v.st.flags & PF.RAGDOLL)) continue;
+      if (!v.dead) continue;
       for (const a of this.players.values()) {
-        if (a === v || a.dead || a.st.flags & PF.RAGDOLL) continue;
+        if (a === v || a.dead) continue;
         const dx = v.st.x - a.st.x, dz = v.st.z - a.st.z, dy = v.st.y - a.st.y;
         const d = Math.hypot(dx, dz);
         const speed = Math.hypot(a.st.vx, a.st.vz);

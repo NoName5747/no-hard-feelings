@@ -28,11 +28,6 @@ export const PLAYER = {
   maxSlopeDeg: 50,
   killY: -25,
   // pain
-  fallDamageSpeed: 13,      // landing faster than this (m/s) hurts
-  fallDamagePerMs: 7,       // hp per m/s above that
-  fallStunSpeed: 15.5,      // landing faster than this ragdolls you
-  stunTicks: 70,            // ragdoll time after a big hit (60 = 1 s)
-  fallStunTicks: 55,
   knockStun: 10,            // knockback this strong (m/s) ragdolls you
 };
 

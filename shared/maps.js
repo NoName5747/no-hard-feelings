@@ -5,6 +5,7 @@
 //        solid?: default true, tag?: string, shape?: 'cyl' (diameter = s[0], height = s[1]) }
 // tags: 'floor', 'net', 'bin', 'water' (non-solid swimmable volume), 'bounce' (pad, v = launch speed)
 // map.pedestals: [{ p:[x, topY, z], w: weaponId, respawn: seconds }]
+// map.medkits:   [{ p:[x, floorY, z] }]  walk over one to heal 50
 
 const B = (x, y, z, w, h, d, c, extra = {}) => ({ p: [x, y, z], s: [w, h, d], c, ...extra });
 
@@ -57,6 +58,7 @@ function gym() {
       [-12, 1, 9, Math.PI * 0.75], [12, 4, -5, -Math.PI / 2], [-6, 3, 4, 0], [10, 1, -9, -Math.PI * 0.25],
     ],
     pedestals: [{ p: [12.5, 3.2, -5.5], w: 'sniper', respawn: 25 }],
+    medkits: [{ p: [-15, 0, 0] }, { p: [15.5, 0, -9] }, { p: [0, 0, 10.5] }, { p: [-6, 1.8, 4] }],
   };
 }
 
@@ -186,6 +188,10 @@ function backyard() {
       { p: [-8, 7.4, -2], w: 'sniper', respawn: 25 },
       { p: [-36.5, 7.0, -27.5], w: 'sniper', respawn: 25 },
     ],
+    medkits: [
+      { p: [-2, 0, -3] }, { p: [0, 4.4, 3] }, { p: [38, 3.3, -26] }, { p: [-30, 0, 30] },
+      { p: [30, 0, -20] }, { p: [-44, 0, -10] }, { p: [24, 0, 30] }, { p: [-20, 0, -25] }, { p: [44, 0, 0] },
+    ],
   };
 }
 
@@ -197,6 +203,7 @@ function finish(m) {
     max: [b.p[0] + b.s[0] / 2, b.p[1] + b.s[1] / 2, b.p[2] + b.s[2] / 2],
   }));
   m.pedestals = m.pedestals || [];
+  m.medkits = m.medkits || [];
   return m;
 }
 

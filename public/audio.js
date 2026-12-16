@@ -218,6 +218,15 @@ export const sfx = {
     env(g, t, 0.005, 0.12 * vol, 0.14);
     o.connect(g).connect(master); o.start(t); o.stop(t + 0.16);
   },
+  heal(vol = 1) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(330, t); o.frequency.exponentialRampToValueAtTime(990, t + 0.35);
+    env(g, t, 0.01, 0.25 * vol, 0.4);
+    o.connect(g).connect(master); o.start(t); o.stop(t + 0.45);
+  },
   pickup(vol = 1) {
     if (!ctx) return;
     const t = ctx.currentTime;

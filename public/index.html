@@ -30,7 +30,7 @@
   #status { margin-top: 10px; min-height: 1.2em; color: #c00; font-weight: bold; }
   #clickToPlay h2 { font-size: 42px; color: #ffe03b; text-shadow: 3px 3px 0 #000; margin: 0; }
   #clickToPlay p { opacity: .9; text-align: center; line-height: 1.6; }
-  #mapPanel { margin-top: 18px; background: rgba(0,0,0,.55); padding: 12px 18px; border-radius: 14px; text-align: center; }
+  #mapPanel { position: fixed; left: 16px; bottom: 16px; background: rgba(0,0,0,.55); padding: 12px 18px; border-radius: 14px; text-align: center; }
   #mapPanel .now { font-size: 18px; margin-bottom: 8px; }
   #mapPanel button { font: inherit; font-size: 18px; font-weight: bold; margin: 4px; padding: 6px 14px; background: #ffe03b; border: 3px solid #222; border-radius: 10px; cursor: pointer; box-shadow: 3px 3px 0 #222; }
   #mapPanel button.on { background: #3bff6f; }
@@ -46,6 +46,15 @@
   #hud.scoped #crosshair { display: none; }
   #prompt { position: absolute; left: 50%; top: 62%; transform: translateX(-50%); font-size: 22px; font-weight: bold; color: #fff; text-shadow: 2px 2px 0 #000; display: none; }
   #prompt b { background: #ffe03b; color: #222; padding: 0 8px; border-radius: 6px; border: 2px solid #222; }
+  #cheats { position: fixed; right: 16px; top: 16px; z-index: 50; background: rgba(15,15,20,.94); color: #ddd; font: 14px/1.4 system-ui, sans-serif;
+    border: 1px solid #444; border-radius: 10px; padding: 12px 14px; width: 270px; max-height: 90vh; overflow: auto; }
+  #cheats h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: 1px; color: #888; font-weight: normal; }
+  #cheats .row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 5px 0; }
+  #cheats .sec { margin-top: 10px; border-top: 1px solid #333; padding-top: 8px; color: #999; font-size: 12px; }
+  #cheats button { font: inherit; font-size: 13px; background: #2a2a33; color: #eee; border: 1px solid #555; border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+  #cheats button:hover { background: #3a3a46; }
+  #cheats button.on { background: #2e7d32; border-color: #4caf50; }
+  #cheats .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100px; }
   /* HUD */
   #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
   #crosshair { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; }
@@ -140,12 +149,14 @@
   </div>
 </div>
 
+<div id="cheats" class="hidden"></div>
+
 <div id="clickToPlay" class="overlay hidden">
   <h2>CLICK TO PLAY</h2>
   <p>WASD move · Mouse look · Space jump · Shift sprint · C/Ctrl crouch<br>
      Left click fire · Q swap weapon · F frying pan (hit them from behind!)<br>
      Right click scope (sniper) · E pick up weapon<br>
-     T chat · Tab scores · V 3rd person · F3 debug · F4 graphics quality</p>
+     Walk over a medkit to heal · T chat · Tab scores · V 3rd person · F3 debug · F7 graphics quality</p>
   <div id="mapPanel" class="hidden"></div>
 </div>
 

@@ -5,8 +5,8 @@ Everything runs in the browser. The host runs one Node.js process, and everybody
 
 > **Status:** Milestone 3 of 7, plus a bonus update. Connect, run around and hurt each other with a frying pan, a rubber
 > chicken shotgun, an egg rocket launcher and a one-shot sniper rifle. Two maps (a small gym and a big backyard),
-> picked by the host. Big hits and long falls turn you into a ragdoll, and dying gets a slow-motion kill-cam
-> and a sad trombone. More weapons and bullying arrive in later milestones.
+> picked by the host. Medkits lie around to heal up. Big hits send you flying, and dying turns you into a
+> ragdoll with a slow-motion kill-cam and a sad trombone. More weapons and bullying arrive in later milestones.
 
 ---
 
@@ -54,7 +54,7 @@ The first player to join is the host (👑).
 | Right click (hold) | look down the sniper scope |
 | E | pick up the weapon on a pedestal (replaces the one in your hands) |
 | F3 | network debug overlay |
-| F4 | graphics quality: auto → pretty → normal → potato |
+| F7 | graphics quality: auto → pretty → normal → potato |
 | 1–4 | emotes (later milestones) |
 
 ## Maps
@@ -68,7 +68,10 @@ Everyone else sees which map is on.
 | **Sweaty Gym** | Small and cramped. Bleachers, a ramp to a balcony (sniper pedestal on it), dodgeball nets. |
 | **Backyard Bonanza** | Big (about 100 × 80 m). A two-storey house with a roof terrace (climb the crates to the attic roof: sniper nest), a treehouse (take the pink bounce pad next to it: second sniper), a swimming pool (swim with Space; falling into it never hurts), hedges for cover, a shed and a giant garden gnome. The east side is an open cliff. Don't go east. |
 
-**Bounce pads** (pink squares) launch you straight up. The landing after a bounce never hurts.
+**Bounce pads** (pink squares) launch you straight up.
+
+**Medkits** (white boxes with a red cross) are scattered around every map. Walk over one while hurt to get +50 self-esteem.
+It comes back 20 seconds later. Falling never hurts, no matter how high.
 
 ## Weapons (so far)
 
@@ -93,12 +96,10 @@ The game asks "Leave site?" first. If you want to be safe, crouch with **C** ins
 
 ## Pain & suffering
 
-- **Ragdolls:** a big hit (point-blank chicken, a direct egg) or a hard landing turns you into a floppy noodle for about a second.
-  You can't move or shoot, and the camera pulls out so you can watch yourself flop. Dead bodies ragdoll too.
-- **Kick the corpse:** dead bodies (and ragdolled friends) can be shot, panned and egged around. Run into one to punt it.
+- **Knockback:** big hits (point-blank chicken, a direct egg, the sniper) send you flying, but you stay in control.
+- **Ragdolls:** when you die, your body turns into a floppy noodle.
+- **Kick the corpse:** dead bodies can be shot, panned and egged around. Run into one to punt it.
   No damage, just disrespect.
-- **Fall damage:** landings from about 4 m up hurt, and from about 5 m up you ragdoll. If someone launched you in the last
-  5 seconds, the floor's kill goes to them.
 - **Kill-cam:** when you die, you watch your own body flop in slow motion, in sad colours, with the killer's name on screen
   and a sad trombone.
 - **Hit-stop and comic hits:** big hits freeze the frame for a moment and throw out POW!, WHAM! and THWACK! text plus cartoon stars.
@@ -167,7 +168,7 @@ To remove it later: `sudo ufw delete allow 3000/tcp`.
   shots, recoil and cooldowns are predicted exactly. Hit detection (`server/weapons.js`) and eggs (simulated projectiles) run only on the server.
 - Ragdolls (`public/ragdoll.js`) are cosmetic and run in each browser's own Rapier world. The server still owns *where* a body is:
   a spring pulls the ragdoll toward the server position, so a corpse is in the same spot on every screen, while the flopping
-  on the way is local. The stun timer is part of the shared movement code, so getting ragdolled is predicted too.
+  on the way is local. Only dead bodies ragdoll.
 
 ## Performance
 
@@ -175,7 +176,7 @@ To remove it later: `sudo ufw delete allow 3000/tcp`.
   are pooled, so firing doesn't cause garbage-collection hitches.
 - Shadows follow you around instead of covering the whole map, so they stay sharp on the big map.
 - Graphics quality is **auto** by default: if your fps stays under 45 for a few seconds it drops a level (lower resolution, then
-  no shadows). Press **F4** to pick a level yourself; the choice is remembered per browser.
+  no shadows). Press **F7** to pick a level yourself; the choice is remembered per browser.
 - The server consumes each player's inputs at a steady pace, so other people see you move smoothly even on a jittery Wi-Fi.
 
 ## Roadmap

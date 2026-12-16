@@ -318,6 +318,38 @@ export function makeWeaponModel(id) {
   return g;
 }
 
+// Medkits: a white first-aid box with a red cross, bobbing on the spot.
+const kitBoxGeo = new THREE.BoxGeometry(0.6, 0.4, 0.45);
+const kitBoxMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+const kitCrossMat = new THREE.MeshBasicMaterial({ color: 0xff2a2a });
+const kitBarH = new THREE.BoxGeometry(0.3, 0.1, 0.47);
+const kitBarV = new THREE.BoxGeometry(0.1, 0.3, 0.47);
+export class Medkits {
+  constructor(scene) { this.scene = scene; this.items = []; this.t = 0; }
+  build(list) {
+    for (const it of this.items) this.scene.remove(it);
+    this.items = list.map((m, i) => {
+      const g = new THREE.Group();
+      const box = new THREE.Mesh(kitBoxGeo, kitBoxMat);
+      box.castShadow = true;
+      g.add(box, new THREE.Mesh(kitBarH, kitCrossMat), new THREE.Mesh(kitBarV, kitCrossMat));
+      g.position.set(m.p[0], m.p[1] + 0.5, m.p[2]);
+      g.userData.phase = i * 1.3;
+      this.scene.add(g);
+      return g;
+    });
+  }
+  setState(arr) { this.items.forEach((g, i) => { g.visible = !!arr[i]; }); }
+  update(dt) {
+    this.t += dt;
+    for (const g of this.items) {
+      g.rotation.y = this.t * 1.2 + g.userData.phase;
+      g.position.y = g.userData.baseY ?? (g.userData.baseY = g.position.y);
+      g.position.y = g.userData.baseY + Math.sin(this.t * 2.2 + g.userData.phase) * 0.1;
+    }
+  }
+}
+
 // Weapon pedestals: a little podium with the weapon spinning above it.
 const pedBaseGeo = new THREE.CylinderGeometry(0.45, 0.55, 0.5, 16);
 const pedBaseMat = new THREE.MeshLambertMaterial({ color: 0xffe03b });

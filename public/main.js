@@ -15,7 +15,7 @@ import { RagdollSystem } from './ragdoll.js';
 import { esc } from './hud.js';
 import { Net } from './net.js';
 import { Input } from './input.js';
-import { Renderer, Pedestals } from './render.js';
+import { Renderer, Pedestals, Medkits } from './render.js';
 import { Hud } from './hud.js';
 import { initAudio, sfx, distVol } from './audio.js';
 
@@ -30,6 +30,7 @@ const hud = new Hud();
 const fx = new Effects(renderer.scene);
 const hudEl = document.getElementById('hud');
 const pedestals = new Pedestals(renderer.scene);
+const medkits = new Medkits(renderer.scene);
 
 const game = {
   joined: false,
@@ -41,6 +42,7 @@ const game = {
   scores: new Map(),    // id -> [id, kills, deaths, points]
   maps: [],             // [{id, name}] the server offers
   peds: [],             // pedestal has-weapon flags
+  kits: [],             // medkit is-there flags
 };
 
 // ---------- local prediction state ----------
@@ -101,7 +103,7 @@ $('join').onclick = async () => {
 $('clickToPlay').addEventListener('click', () => { initAudio(); input.lock(); });
 input.onLockChange = (locked) => {
   if (!game.joined) return;
-  $('clickToPlay').classList.toggle('hidden', locked || chatOpen);
+  $('clickToPlay').classList.toggle('hidden', locked || chatOpen || cheatsOpen);
 };
 
 // ---------- keys ----------
@@ -119,7 +121,7 @@ input.keyHandlers.KeyT = () => {
 };
 input.keyHandlers.KeyV = () => { renderer.thirdPerson = !renderer.thirdPerson; };
 input.keyHandlers.F3 = () => hud.toggleDebug();
-input.keyHandlers.F4 = (e) => {
+input.keyHandlers.F7 = (e) => {
   e.preventDefault?.();
   const q = renderer.autoQuality ? 2 : (renderer.quality + 2) % 3;  // first press: leave auto, then cycle
   renderer.setQuality(q, true);
@@ -135,7 +137,7 @@ net.on(S2C.WELCOME, (m) => {
   game.myId = m.id;
   game.hostId = m.hostId;
   game.maps = m.maps || [];
-  setupMap(m.map, m.peds);
+  setupMap(m.map, m.peds, m.kits);
   updateMapPanel();
   for (const p of m.players) addPlayer(p);
   $('menu').classList.add('hidden');
@@ -145,24 +147,28 @@ net.on(S2C.WELCOME, (m) => {
   hud.chat(null, null, `You joined. ${m.players.length - 1} other victim(s) here.`);
   window.addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = ''; }); // Ctrl+W crouch-walk safety net
 });
-net.on(S2C.JOIN, (m) => { addPlayer(m.p); hud.chat(null, null, `${m.p.name} has entered the arena. Be gentle.`); sfx.honk(0.5); });
+net.on(S2C.JOIN, (m) => { addPlayer(m.p); renderCheats(); hud.chat(null, null, `${m.p.name} has entered the arena. Be gentle.`); sfx.honk(0.5); });
 net.on(S2C.LEAVE, (m) => {
   const p = game.players.get(m.id);
   if (p) hud.chat(null, null, `${p.name} rage-quit (probably).`);
   game.players.delete(m.id);
   renderer.removeAvatar(m.id);
   refreshBoard();
+  renderCheats();
 });
 net.on(S2C.MAP, (m) => {
-  setupMap(m.map, m.peds);
+  setupMap(m.map, m.peds, m.kits);
   updateMapPanel();
   hud.banner(MAPS[m.map].name.toUpperCase(), 'New map! Scores reset. Nobody is safe.');
   sfx.honk(0.6);
 });
 net.on(S2C.PEDS, (m) => { game.peds = m.peds; pedestals.setState(m.peds); });
+net.on(S2C.KITS, (m) => { game.kits = m.kits; medkits.setState(m.kits); });
+net.on(S2C.CHEATS, (m) => { cheats.god = m.god; cheats.miss = new Set(m.miss); renderCheats(); });
 net.on(S2C.HOST, (m) => {
   game.hostId = m.id;
   updateMapPanel();
+  renderCheats();
   const p = game.players.get(m.id);
   if (p) hud.chat(null, null, `${p.name} is now the host. Bow.`);
 });
@@ -221,8 +227,11 @@ function updateMapPanel() {
     b.onclick = (e) => {
       e.stopPropagation();
       if (b.dataset.map === game.mapId) return;
-      if (b.dataset.armed) { net.send(C2S.SET_MAP, { map: b.dataset.map }); return; }
-      b.dataset.armed = '1';
+      if (b.dataset.armed) {
+        if (performance.now() - Number(b.dataset.armed) > 400) net.send(C2S.SET_MAP, { map: b.dataset.map });  // not a double-click
+        return;
+      }
+      b.dataset.armed = String(performance.now());
       const label = b.textContent;
       b.textContent = 'Sure? Click again';
       setTimeout(() => { delete b.dataset.armed; b.textContent = label; }, 3000);
@@ -231,13 +240,16 @@ function updateMapPanel() {
 }
 $('mapPanel').addEventListener('click', (e) => e.stopPropagation());
 
-function setupMap(mapId, peds) {
+function setupMap(mapId, peds, kits) {
   game.mapId = mapId;
   const map = MAPS[mapId];
   renderer.buildMap(map);
   pedestals.build(map.pedestals);
   game.peds = peds || map.pedestals.map(() => 1);
   pedestals.setState(game.peds);
+  medkits.build(map.medkits);
+  game.kits = kits || map.medkits.map(() => 1);
+  medkits.setState(game.kits);
   game.snaps = [];
   rClock = null;
   endKillcam();
@@ -318,6 +330,7 @@ function renderTime() { return rClock ?? net.serverNow() - INTERP_DELAY_MS; }
 function localTick() {
   const st = me.st;
   const b = input.locked && !chatOpen ? input.buttons : 0;
+  if (cheats.aimbot && game.myId === game.hostId) aimbot(b);
   const inp = { seq: ++me.seq, b, yaw: r4(input.yaw), pitch: r4(input.pitch) };
   const wasGrounded = (st.flags & PF.GROUNDED) !== 0;
   const vyBefore = st.vy;
@@ -520,6 +533,13 @@ function onEvent(e) {
       }
       break;
     }
+    case EV.HEAL: {
+      const mk = MAPS[game.mapId].medkits[e.i];
+      if (e.id === mine) { sfx.heal(0.9); hud.toast(`+${e.a} self-esteem`); }
+      else if (mk) sfx.heal(distVol(distTo(mk.p)) * 0.6);
+      if (mk) fx.text([mk.p[0], mk.p[1] + 1.2, mk.p[2]], `+${e.a}`, '#3bff6f', 0.8);
+      break;
+    }
     case EV.SPAWN:
       if (e.id === mine) { endKillcam(); hud.death(false); hud.clearYolk(); sfx.pop(0.7); }
       break;
@@ -569,6 +589,89 @@ function updatePrompt(st) {
     }
   }
   if (txt !== promptText) { promptText = txt; promptEl.innerHTML = txt; promptEl.style.display = txt ? 'block' : 'none'; }
+}
+
+// ---------- host-only secret menu (F4). Nobody else gets told. ----------
+const cheats = { aimbot: false, god: false, miss: new Set() };
+let cheatsOpen = false;
+const cheatsEl = $('cheats');
+input.keyHandlers.F4 = (e) => {
+  e.preventDefault?.();
+  if (!game.joined || game.myId !== game.hostId) return;   // not the host: F4 does nothing at all
+  if (cheatsOpen) closeCheats(); else openCheats();
+};
+input.keyHandlers.Escape = () => { if (cheatsOpen) closeCheats(); };
+function openCheats() {
+  cheatsOpen = true;
+  net.send(C2S.CHEAT, { c: 'state' });
+  renderCheats();
+  cheatsEl.classList.remove('hidden');
+  document.exitPointerLock?.();
+}
+function closeCheats() {
+  cheatsOpen = false;
+  cheatsEl.classList.add('hidden');
+  input.lock();
+}
+cheatsEl.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const b = e.target.closest('button');
+  if (!b) return;
+  const a = b.dataset.a;
+  if (a === 'aimbot') { cheats.aimbot = !cheats.aimbot; renderCheats(); }
+  else if (a === 'close') closeCheats();
+  else net.send(C2S.CHEAT, { c: a, id: Number(b.dataset.id) || 0, w: b.dataset.w });
+});
+function renderCheats() {
+  if (!cheatsOpen) return;
+  if (game.myId !== game.hostId) { cheatsOpen = false; cheatsEl.classList.add('hidden'); return; }
+  const on = (x) => (x ? 'on' : '');
+  let h = `<h3>DEBUG</h3>
+    <div class="row">Aimbot (hold mouse)<button data-a="aimbot" class="${on(cheats.aimbot)}">${cheats.aimbot ? 'ON' : 'off'}</button></div>
+    <div class="row">God mode<button data-a="god" class="${on(cheats.god)}">${cheats.god ? 'ON' : 'off'}</button></div>
+    <div class="row">Heal me<button data-a="heal">heal</button></div>
+    <div class="sec">Give weapon</div><div class="row">` +
+    ['chicken', 'egg', 'sniper'].map((w) => `<button data-a="give" data-w="${w}">${esc(WEAPONS[w].name.split(' ').slice(-1)[0])}</button>`).join('') +
+    `</div><div class="sec">Players</div>`;
+  const others = [...game.players.values()].filter((p) => p.id !== game.myId);
+  if (!others.length) h += `<div class="row" style="color:#777">nobody else here</div>`;
+  for (const p of others) {
+    const m = cheats.miss.has(p.id);
+    h += `<div class="row"><span class="name" style="color:${p.color}">${esc(p.name)}</span>
+      <span><button data-a="miss" data-id="${p.id}" class="${on(m)}" title="everything they shoot misses">${m ? 'misses' : 'normal'}</button>
+      <button data-a="yeet" data-id="${p.id}">yeet</button></span></div>`;
+  }
+  h += `<div class="row" style="margin-top:10px"><span style="color:#666">F4 / Esc to close</span><button data-a="close">close</button></div>`;
+  cheatsEl.innerHTML = h;
+}
+
+// Aimbot: while a mouse button is held, lock onto the visible enemy closest to the crosshair.
+// You aim where they're drawn, and lag compensation does the rest.
+function aimbot(b) {
+  if (!(b & (BTN.FIRE | BTN.ALT | BTN.MELEE)) || me.dead) return;
+  const st = me.st;
+  const o = v3(st.x, st.y + eyeHeight(st), st.z);
+  const f = aimDir(input.yaw, input.pitch);
+  let best = null, bestDot = Math.cos(1.2);
+  for (const [id, av] of renderer.avatars) {
+    if (id === game.myId || !av.root.visible || av.rag) continue;
+    const c = av.root.position;
+    const t = v3(c.x, c.y + 0.15, c.z);
+    const dx = t.x - o.x, dy = t.y - o.y, dz = t.z - o.z, d = Math.hypot(dx, dy, dz);
+    if (d < 0.1) continue;
+    const dir = v3(dx / d, dy / d, dz / d);
+    const dot = dir.x * f.x + dir.y * f.y + dir.z * f.z;
+    if (dot < bestDot) continue;
+    if (worldRayDist(R, world, o, dir, d) < d - 0.4) continue;   // behind a wall
+    bestDot = dot; best = { dx, dy, dz };
+  }
+  if (!best) return;
+  const yaw = Math.atan2(-best.dx, -best.dz), pitch = Math.atan2(best.dy, Math.hypot(best.dx, best.dz));
+  if (b & (BTN.FIRE | BTN.MELEE)) { input.yaw = yaw; input.pitch = pitch; return; }   // shooting: snap
+  let dyaw = yaw - input.yaw;                                                      // scoping: glide
+  while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+  while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+  input.yaw += dyaw * 0.35; input.pitch += (pitch - input.pitch) * 0.35;
 }
 
 // ---------- remote interpolation ----------
@@ -767,6 +870,7 @@ function frame(now) {
     }
     ragdolls?.step(vdt);
     pedestals.update(vdt);
+    medkits.update(vdt);
     renderProjectiles();
 
     const newest = game.snaps.length ? game.snaps[game.snaps.length - 1].tm : 0;

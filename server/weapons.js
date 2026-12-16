@@ -55,6 +55,7 @@ export class WeaponSystem {
 
   // Other living players, rewound to what the shooter saw.
   targets(p, inp) {
+    if (this.g.missIds.has(p.id)) return [];   // jinxed by the host: you hit nothing, ever
     const vt = this.viewTime(inp);
     const out = [];
     for (const o of this.g.players.values()) {
@@ -188,6 +189,7 @@ export class WeaponSystem {
         // direct hit on a player (owner is immune for the first moment)
         for (const o of this.g.players.values()) {
           if (o.dead || (o.id === pr.owner && pr.age < 0.25)) continue; // eggs fly through corpses
+          if (o.id !== pr.owner && this.g.missIds.has(pr.owner)) continue;
           const [a, b] = bodySegment(o.st, o.st.flags);
           if (distPointSegment(v3(pr.x, pr.y, pr.z), a, b) < PLAYER.radius + w.radius) { boom = v3(pr.x, pr.y, pr.z); break; }
         }
