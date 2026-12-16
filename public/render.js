@@ -262,6 +262,8 @@ const eyeMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
 const pupilMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
 const mouthGeo = new THREE.TorusGeometry(0.11, 0.025, 6, 12, Math.PI);
 const mouthMat = new THREE.MeshBasicMaterial({ color: 0x220000 });
+const limbGeo = new THREE.CapsuleGeometry(0.09, 0.4, 4, 8);
+const _q = new THREE.Quaternion(), _e = new THREE.Euler();
 
 class Avatar {
   constructor(info, isLocal) {
@@ -308,7 +310,7 @@ class Avatar {
     this.face.add(this.handPan);
     this.swingT = 1;
     this.kickT = 0;
-    this.deadT = 0;
+    this.body.rotation.order = 'YXZ';
 
     this.dizzy = new THREE.Group();
     for (let i = 0; i < 3; i++) {
@@ -319,6 +321,19 @@ class Avatar {
     }
     this.dizzy.visible = false;
     this.root.add(this.dizzy);
+
+    // noodle limbs: only exist while flopping
+    this.limbs = [];
+    for (let i = 0; i < 4; i++) {
+      const l = new THREE.Mesh(limbGeo, this.mat);
+      l.castShadow = true;
+      l.visible = false;
+      this.root.add(l);
+      this.limbs.push(l);
+    }
+    this.rag = null;
+    this.getUp = 0;
+    this.lastRagQuat = new THREE.Quaternion();
 
     this.setLocalVisible(!isLocal);
     this.lastVel = new THREE.Vector3();
@@ -345,27 +360,53 @@ class Avatar {
     this.root.add(this.tag);
   }
 
-  setLocalVisible(v) { this.body.visible = v; this.tag.visible = v && !this.isLocal; }
+  setLocalVisible(v) {
+    this.body.visible = v;
+    this.tag.visible = v && !this.isLocal;
+    for (const l of this.limbs) l.visible = v && !!this.rag;
+  }
 
   /** pos: {x,y,z}, vel: {x,y,z}, yaw, pitch, flags, dt */
   update(pos, vel, yaw, pitch, flags, dt) {
     this.root.position.set(pos.x, pos.y, pos.z);
-    this.body.rotation.y = yaw;
+    this.body.rotation.set(0, yaw, 0);
     this.face.rotation.x = pitch * 0.35;
 
-    // dead: tip over backwards like a felled tree, dizzy stars orbit the corpse
     const dead = (flags & PF.DEAD) !== 0;
-    this.deadT = dead ? Math.min(1, this.deadT + dt * 3) : 0;
-    const tip = this.deadT * this.deadT * (Math.PI / 2);
-    this.body.rotation.x = tip;
-    this.body.rotation.order = 'YXZ';
-    this.dizzy.visible = dead;
-    if (dead) { this.dizzy.rotation.y += dt * 4; this.dizzy.position.y = -0.2; }
-    this.tag.visible = !this.isLocal && !dead;
+    const flopping = dead || (flags & PF.RAGDOLL) !== 0;
+    this.dizzy.visible = flopping;
+    if (flopping) this.dizzy.rotation.y += dt * 4;
+    this.tag.visible = !this.isLocal && !dead && this.body.visible;
+
+    if (this.rag) {
+      // the physics ragdoll drives everything
+      const t = this.rag.torso.translation(), r = this.rag.torso.rotation();
+      this.root.position.set(t.x, t.y, t.z);
+      this.body.quaternion.set(r.x, r.y, r.z, r.w);
+      this.body.scale.set(1, 1, 1);
+      this.body.position.set(0, 0, 0);
+      this.face.rotation.x = 0;
+      this.lastRagQuat.copy(this.body.quaternion);
+      this.rag.limbs.forEach((l, i) => {
+        const p = l.body.translation(), q = l.body.rotation();
+        const m = this.limbs[i];
+        m.visible = this.body.visible;
+        m.position.set(p.x - t.x, p.y - t.y, p.z - t.z);
+        m.quaternion.set(q.x, q.y, q.z, q.w);
+      });
+      this.dizzy.position.set(0, PLAYER.halfHeight + PLAYER.radius + 0.2, 0);
+      if (this.weapon) this.weapon.visible = false;
+      this.handPan.visible = false;
+      const lv = this.rag.torso.linvel();
+      this.wobblePupils({ x: lv.x, y: lv.y, z: lv.z }, 0, dt);
+      return;
+    }
+    for (const m of this.limbs) m.visible = false;
+    this.dizzy.position.set(0, PLAYER.halfHeight + PLAYER.radius + 0.2, 0);
 
     // held weapon kick + pan swing
     this.kickT *= Math.exp(-dt * 10);
-    if (this.weapon) { this.weapon.rotation.x = this.kickT * 0.6; this.weapon.visible = !dead && this.swingT >= 1; }
+    if (this.weapon) { this.weapon.rotation.x = this.kickT * 0.6; this.weapon.visible = this.swingT >= 1; }
     if (this.swingT < 1) {
       this.swingT = Math.min(1, this.swingT + dt * 3.2);
       this.handPan.visible = true;
@@ -380,11 +421,24 @@ class Avatar {
     this.squash *= Math.exp(-dt * 10);
     const stretch = Math.max(-0.15, Math.min(0.2, vel.y * 0.02));
     let sy = 1 + stretch - this.squash;
-    if (crouch && !dead) sy *= 0.72;
+    if (crouch) sy *= 0.72;
     const sxz = 1 / Math.sqrt(Math.max(0.4, sy));
     this.body.scale.set(sxz, sy, sxz);
-    this.body.position.y = dead ? -0.5 * this.deadT : crouch ? -0.25 : 0;
+    this.body.position.y = crouch ? -0.25 : 0;
 
+    // just got up from a ragdoll: blend from the flopped pose back to upright
+    if (this.getUp > 0) {
+      this.getUp = Math.max(0, this.getUp - dt);
+      const k = 1 - this.getUp / 0.3;
+      _q.setFromEuler(_e.set(0, yaw, 0, 'YXZ'));
+      this.body.quaternion.slerpQuaternions(this.lastRagQuat, _q, k * k * (3 - 2 * k));
+    }
+
+    this.wobblePupils(vel, yaw, dt);
+  }
+
+  wobblePupils(vel, yaw, dt) {
+    if (dt <= 0) return;
     // googly eyes: pupils lag behind acceleration
     const ax = (vel.x - this.lastVel.x) / Math.max(dt, 1e-3);
     const ay = (vel.y - this.lastVel.y) / Math.max(dt, 1e-3);

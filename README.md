@@ -3,9 +3,9 @@
 A really stupid LAN party shooter for 2–8 friends. Bonk them, bully them, apologise later (optional).
 Everything runs in the browser. The host runs one Node.js process, and everybody else opens a URL.
 
-> **Status:** Milestone 2 of 7. Connect, run around and hurt each other with a frying pan, a rubber chicken shotgun
-> and an egg rocket launcher. You get health, deaths, respawns, a kill feed and a scoreboard.
-> More weapons, ragdolls and bullying arrive in later milestones.
+> **Status:** Milestone 3 of 7. Connect, run around and hurt each other with a frying pan, a rubber chicken shotgun
+> and an egg rocket launcher. Big hits and long falls turn you into a ragdoll, and dying gets a slow-motion kill-cam
+> and a sad trombone. More weapons and bullying arrive in later milestones.
 
 ---
 
@@ -71,6 +71,19 @@ If someone knocked you off within the last 5 seconds, they get the kill.
 **Ctrl+W warning:** Chrome won't let a web page block Ctrl+W, so crouch-walking forward could close the tab.
 The game asks "Leave site?" first. If you want to be safe, crouch with **C** instead.
 
+## Pain & suffering
+
+- **Ragdolls:** a big hit (point-blank chicken, a direct egg) or a hard landing turns you into a floppy noodle for about a second.
+  You can't move or shoot, and the camera pulls out so you can watch yourself flop. Dead bodies ragdoll too.
+- **Kick the corpse:** dead bodies (and ragdolled friends) can be shot, panned and egged around. Run into one to punt it.
+  No damage, just disrespect.
+- **Fall damage:** landings from about 4 m up hurt, and from about 5 m up you ragdoll. If someone launched you in the last
+  5 seconds, the floor's kill goes to them.
+- **Kill-cam:** when you die, you watch your own body flop in slow motion, in sad colours, with the killer's name on screen
+  and a sad trombone.
+- **Hit-stop and comic hits:** big hits freeze the frame for a moment and throw out POW!, WHAM! and THWACK! text plus cartoon stars.
+  No blood. Ever.
+
 ## Firewall: "my friends can't connect"
 
 The host's firewall must allow incoming TCP connections on port 3000.
@@ -129,12 +142,15 @@ To remove it later: `sudo ufw delete allow 3000/tcp`.
   When you shoot, the server rewinds everyone to where *you* saw them (up to 400 ms back) and checks the hit there. That's lag compensation.
 - Weapons: `shared/weapons-config.js` holds the stats and a deterministic fire/cooldown state machine. Client and server both run it, so your own
   shots, recoil and cooldowns are predicted exactly. Hit detection (`server/weapons.js`) and eggs (simulated projectiles) run only on the server.
+- Ragdolls (`public/ragdoll.js`) are cosmetic and run in each browser's own Rapier world. The server still owns *where* a body is:
+  a spring pulls the ragdoll toward the server position, so a corpse is in the same spot on every screen, while the flopping
+  on the way is local. The stun timer is part of the shared movement code, so getting ragdolled is predicted too.
 
 ## Roadmap
 
 1. ✅ LAN connect, movement, prediction + interpolation
 2. ✅ Frying pan + 2 weapons, health, death, respawn, kill feed
-3. Ragdolls, knockback, kill-cam, sad trombone
+3. ✅ Ragdolls, knockback, kill-cam, sad trombone
 4. All the dumb weapons + pedestals + mystery crate
 5. Bullying mechanics, hat towers, Nemesis
 6. Random events + office and rooftop maps

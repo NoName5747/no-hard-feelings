@@ -70,6 +70,14 @@
   #death { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(80, 0, 60, .35); }
   #death h2 { font-size: 56px; margin: 0; color: #ff3b3b; text-shadow: 4px 4px 0 #000; transform: rotate(-3deg); }
   #death p { font-size: 22px; text-shadow: 2px 2px 0 #000; margin: 8px; }
+  #game canvas.killcam { filter: saturate(.25) contrast(1.15) sepia(.25); }
+  #death.waiting { visibility: hidden; }
+  #hud.dead #crosshair, #hud.dead #hp, #hud.dead #weapons, #hud.dead #hitmarker { display: none; }
+  #killcam { position: absolute; left: 0; right: 0; bottom: 14%; text-align: center; }
+  #killcam .k { display: inline-block; background: #000; color: #ff3b3b; font-size: 26px; font-weight: bold; padding: 4px 18px; letter-spacing: 6px; transform: rotate(-2deg); border: 3px solid #ff3b3b; }
+  #killcam p { font-size: 24px; text-shadow: 2px 2px 0 #000; margin: 10px; }
+  #killcam::before, #killcam::after { content: ''; position: fixed; left: 0; right: 0; height: 9vh; background: #000; }
+  #killcam::before { top: 0; } #killcam::after { bottom: 0; }
   #banner { position: absolute; left: 0; right: 0; top: 30%; text-align: center; font-size: 110px; font-weight: bold; color: #ffe03b; text-shadow: 6px 6px 0 #000, -2px -2px 0 #000; transform: scale(0); transition: transform .12s; }
   #banner.on { transform: scale(1) rotate(-6deg); }
   #banner small { display: block; font-size: 30px; color: #fff; }
@@ -92,6 +100,7 @@
   <div id="weapons" class="hidden"></div>
   <div id="killfeed"></div>
   <div id="death" class="hidden"><h2>YOU GOT BONKED</h2><p id="deathBy"></p><p id="deathTimer"></p></div>
+  <div id="killcam" class="hidden"><div class="k">● KILL-CAM ● SLOW-MO</div><p id="killcamBy"></p></div>
   <div id="banner"></div>
   <div id="debug" class="hidden"></div>
   <div id="scoreboard" class="hidden"></div>

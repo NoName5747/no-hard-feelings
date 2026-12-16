@@ -11,6 +11,7 @@ import { WEAPONS, WEAPON_LIST, weaponByIdx, initWeaponState, pelletDirs, MAX_HP,
 import { aimDir, rayCapsule, v3 } from '/shared/hitmath.js';
 import { PLAYER } from '/shared/constants.js';
 import { Effects } from './effects.js';
+import { RagdollSystem } from './ragdoll.js';
 import { esc } from './hud.js';
 import { Net } from './net.js';
 import { Input } from './input.js';
@@ -27,6 +28,7 @@ const renderer = new Renderer($('game'));
 const input = new Input(renderer.canvas);
 const hud = new Hud();
 const fx = new Effects(renderer.scene);
+const hudEl = document.getElementById('hud');
 
 const game = {
   joined: false,
@@ -39,7 +41,10 @@ const game = {
 };
 
 // ---------- local prediction state ----------
-let R = null, world = null, cc = null, col = null;
+let R = null, world = null, cc = null, col = null, ragdolls = null;
+let hitStop = 0;          // seconds of visual freeze-frame left (big hits)
+let killcam = null;       // { t, dur, killer, w } while your own death replays in slow-mo
+const KILLCAM_DUR = 2.2;
 const me = {
   ready: false,
   st: Object.assign(newMoveState(), { slot: 0, cd: 0, mcd: 0, lb: 0, slots: ['chicken', 'egg'] }),
@@ -192,6 +197,8 @@ function setupMap(mapId) {
   world.step();
   cc = makeController(world);
   col = makePlayerCollider(R, world, [0, 5, 0]);
+  ragdolls = new RagdollSystem(R, world);
+  for (const av of renderer.avatars.values()) av.rag = null;
   me.ready = false;
   me.pending = [];
 }
@@ -240,6 +247,7 @@ function copyFromServer(st, e) {
   st.flags = e[PS.FLAGS];
   st.slot = e[PS.SLOT]; st.cd = e[PS.CD]; st.mcd = e[PS.MCD]; st.lb = e[PS.LB];
   st.slots = [weaponByIdx(e[PS.S0]).id, weaponByIdx(e[PS.S1]).id];
+  st.stun = e[PS.STUN] | 0;
   me.hp = e[PS.HP];
 }
 
@@ -299,6 +307,7 @@ function onLocalAction(res, inp) {
 }
 
 // ---------- gameplay events from the server ----------
+const COMIC = ['POW!', 'WHAM!', 'OOF!', 'KAPOW!', 'BOINK!', 'THWACK!', 'YEET!'];
 const nameOf = (id) => game.players.get(id)?.name ?? 'Someone';
 const tagOf = (id) => {
   const p = game.players.get(id);
@@ -313,10 +322,13 @@ const FEED = {
   self: ['{v} defeated themselves. Impressive.'],
   voidby: ['{a} yeeted {v} into the void', '{v} was sent to the shadow realm by {a}', '{a} helped {v} find the exit'],
   void: ['{v} fell out of the world', '{v} forgot how floors work', '{v} went to look for the floor'],
+  fallby: ['{a} spiked {v} into the floor', '{v} hit the ground at {a}\'s request', '{a} introduced {v} to the floor'],
+  fall: ['{v} forgot about gravity', '{v} tried to fly. Could not.', '{v} lost a fight with the floor'],
 };
 function feedLine(e) {
   let key = e.how === 'back' ? 'back' : e.w;
   if (e.how === 'void') key = e.a ? 'voidby' : 'void';
+  else if (e.how === 'fall') key = e.a && e.a !== e.v ? 'fallby' : 'fall';
   else if (e.how === 'self' || e.a === e.v) key = e.w === 'egg' ? 'selfegg' : 'self';
   const opts = FEED[key] || FEED.pan;
   const line = opts[Math.floor(e.r * opts.length) % opts.length];
@@ -349,9 +361,26 @@ function onEvent(e) {
       break;
     case EV.HIT: {
       const vol = distVol(distTo(e.p));
+      const av = renderer.avatars.get(e.v);
+      if (av?.rag) {
+        // extra slapstick for whoever is already flopping
+        const t = av.rag.torso.translation();
+        const d = { x: t.x - e.p[0], y: t.y - e.p[1] + 0.3, z: t.z - e.p[2] };
+        const l = Math.hypot(d.x, d.y, d.z) || 1;
+        ragdolls.punch(av.rag, { x: d.x / l, y: d.y / l, z: d.z / l }, e.big ? 9 : 4);
+      }
+      if (e.w === 'kick') { sfx.thud(Math.max(0.3, vol)); fx.stars(e.p, 3); fx.text(e.p, 'BOOT!', '#7dff5a', 0.7); break; }
+      if (e.w === 'fall') {
+        sfx.thud(Math.max(0.3, vol)); fx.stars(e.p, 6);
+        fx.text(e.p, 'SPLAT!', '#ff9a3b', 1);
+        if (e.v === mine) { hud.hurt(); sfx.oof(0.9); renderer.addShake(0.6); }
+        break;
+      }
       fx.stars(e.p, e.w === 'pan' ? 9 : Math.min(8, 2 + Math.round(e.d / 10)), e.w === 'pan' ? 1.3 : 1);
       if (e.w === 'pan') { sfx.bonk(Math.max(0.25, vol)); fx.text(e.p, e.back ? 'BONK!!' : 'BONK', e.back ? '#ff3b3b' : '#ffe03b', e.back ? 1.4 : 0.9); }
-      if (e.a === mine && e.v !== mine) { hud.hit(false); sfx.hitTick(); }
+      else if (e.big && e.d > 0) fx.text(e.p, COMIC[Math.floor(Math.random() * COMIC.length)], '#ff3bf0', 1.1);
+      if ((e.a === mine || e.v === mine) && (e.big || e.back) && e.a !== e.v) hitStop = Math.max(hitStop, e.back ? 0.12 : 0.07);
+      if (e.a === mine && e.v !== mine && e.d > 0) { hud.hit(false); sfx.hitTick(); }
       if (e.v === mine) {
         hud.hurt();
         sfx.oof(0.8);
@@ -368,10 +397,17 @@ function onEvent(e) {
       hud.feed(feedLine(e), e.a === mine || e.v === mine);
       if (e.v === mine) {
         me.deathAt = performance.now();
+        killcam = { t: 0, dur: KILLCAM_DUR, killer: e.a, w: e.w };
+        sfx.trombone(0.9);
+        renderer.canvas.classList.add('killcam');
+        const mineAv = renderer.avatars.get(mine);
+        if (mineAv?.rag) mineAv.rag.follow = false;
         const by = e.a && e.a !== mine ? `by ${tagOf(e.a)} with the ${esc(WEAPONS[e.w]?.name ?? 'void')}` : e.how === 'void' ? 'by gravity' : 'by yourself. Wow.';
-        const title = e.how === 'back' ? 'YOU GOT BONKED' : e.how === 'void' ? 'YOU FELL OFF' : e.how === 'self' ? 'YOU PLAYED YOURSELF'
+        const title = e.how === 'back' ? 'YOU GOT BONKED' : e.how === 'void' ? 'YOU FELL OFF' : e.how === 'fall' ? 'GRAVITY WINS' : e.how === 'self' ? 'YOU PLAYED YOURSELF'
           : { pan: 'YOU GOT PANNED', chicken: 'YOU GOT CLUCKED', egg: 'YOU GOT EGGED' }[e.w] || 'YOU DIED (LOL)';
         hud.death(true, by, title);
+        hud.killcam(true, e.a && e.a !== mine ? `${tagOf(e.a)} got you with the ${esc(WEAPONS[e.w]?.name ?? (e.w === 'fall' ? 'floor' : e.w))}` : 'you did this to yourself');
+        hitStop = 0.15;
       } else if (e.a === mine) {
         hud.hit(true);
         hud.toast(`+1  ${nameOf(e.v)} is sad now`);
@@ -386,8 +422,36 @@ function onEvent(e) {
       break;
     }
     case EV.SPAWN:
-      if (e.id === mine) { hud.death(false); hud.clearYolk(); sfx.pop(0.7); }
+      if (e.id === mine) { endKillcam(); hud.death(false); hud.clearYolk(); sfx.pop(0.7); }
       break;
+  }
+}
+
+function endKillcam() {
+  if (!killcam) return;
+  killcam = null;
+  renderer.canvas.classList.remove('killcam');
+  hud.killcam(false);
+  if (ragdolls) ragdolls.timeScale = 1;
+  const av = renderer.avatars.get(game.myId);
+  if (av?.rag) av.rag.follow = true;
+}
+
+// Turn an avatar into a ragdoll (or back) when the server says it's flopping.
+function syncRagdoll(id, av, pos, vel, yaw, flags) {
+  const want = (flags & (PF.DEAD | PF.RAGDOLL)) !== 0;
+  if (want && !av.rag) {
+    av.rag = ragdolls.spawn(pos, vel, yaw, (flags & PF.DEAD) ? 1.5 : 1);
+    if (id === game.myId && killcam) av.rag.follow = false;
+    if (!(flags & PF.DEAD)) sfx.slide(id === game.myId ? 0.8 : distVol(distTo([pos.x, pos.y, pos.z])));
+  } else if (!want && av.rag) {
+    ragdolls.remove(av.rag);
+    av.rag = null;
+    av.getUp = 0.3;
+  }
+  if (av.rag) {
+    av.rag.target = pos;
+    av.rag.targetVel = vel;
   }
 }
 
@@ -493,6 +557,14 @@ function frame(now) {
   if (fpsAcc >= 0.5) { fps = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
 
   simulate(dt);
+  // hit-stop freezes the *visuals* for a moment; the simulation keeps ticking underneath
+  const vdt = hitStop > 0 ? 0 : dt;
+  hitStop = Math.max(0, hitStop - dt);
+  if (killcam) {
+    killcam.t += dt;
+    if (killcam.t >= killcam.dur) endKillcam();
+  }
+  if (ragdolls) ragdolls.timeScale = killcam ? 0.3 : 1;
 
   if (game.joined) {
     // you: predicted position, smoothed between ticks, plus decaying correction
@@ -509,12 +581,27 @@ function frame(now) {
     const cam = renderer.camera;
     cam.rotation.set(input.pitch, input.yaw, 0);
     me.dead = (st.flags & PF.DEAD) !== 0;
-    if (me.dead) {
+    const stunned = (st.flags & PF.RAGDOLL) !== 0;
+    const mineAv = renderer.avatars.get(game.myId);
+    if (mineAv) syncRagdoll(game.myId, mineAv, pos, { x: st.vx, y: st.vy, z: st.vz }, input.yaw, st.flags);
+    const ragPos = mineAv?.rag ? mineAv.rag.torso.translation() : pos;
+    if (killcam && me.dead) {
+      // slow-motion orbit around your own flopping body
+      const a = killcam.t * 0.7 + input.yaw;
+      const look = v3(ragPos.x, ragPos.y + 0.2, ragPos.z);
+      orbitCamera(cam, look, 0.9, a, -0.4, 3.4);
+      cam.lookAt(look.x, look.y, look.z);
+    } else if (me.dead) {
       // look at your own sad corpse from above
       const pitch = Math.min(-0.35, input.pitch);
       cam.rotation.set(pitch, input.yaw, 0);
-      orbitCamera(cam, pos, 0.6, input.yaw, pitch, 4.5);
+      orbitCamera(cam, ragPos, 0.6, input.yaw, pitch, 4.5);
       hud.deathTimer(Math.max(0, RESPAWN_TICKS / 60 - (performance.now() - me.deathAt) / 1000));
+    } else if (stunned) {
+      // you're a noodle right now: watch yourself flop
+      const pitch = Math.min(-0.2, input.pitch);
+      cam.rotation.set(pitch, input.yaw, 0);
+      orbitCamera(cam, ragPos, 0.5, input.yaw, pitch, 3.5);
     } else if (renderer.thirdPerson) {
       orbitCamera(cam, pos, me.eye + 0.4, input.yaw, input.pitch, 4);
     } else {
@@ -523,13 +610,14 @@ function frame(now) {
     const mine = renderer.avatars.get(game.myId);
     const held = st.slots[st.slot];
     if (mine) {
-      mine.setLocalVisible(renderer.thirdPerson || me.dead);
+      mine.setLocalVisible(renderer.thirdPerson || me.dead || stunned);
       mine.setWeapon(held);
-      mine.update(pos, { x: st.vx, y: st.vy, z: st.vz }, input.yaw, input.pitch, st.flags, dt);
+      mine.update(pos, { x: st.vx, y: st.vy, z: st.vz }, input.yaw, input.pitch, st.flags, vdt);
     }
     renderer.vm.setWeapon(held);
-    renderer.vm.update(dt, Math.hypot(st.vx, st.vz), !(st.flags & PF.GROUNDED));
+    renderer.vm.update(vdt, Math.hypot(st.vx, st.vz), !(st.flags & PF.GROUNDED));
     hud.setHealth(me.hp);
+    hudEl.classList.toggle('dead', me.dead);
     hud.setWeapons([
       ...st.slots.map((id, i) => ({ id, key: i === st.slot ? 'LMB' : 'Q', name: WEAPONS[id].name, on: i === st.slot, cd: i === st.slot ? st.cd / WEAPONS[id].cooldown : 0 })),
       { id: 'pan', key: 'F', name: 'Frying Pan', on: false, cd: st.mcd / WEAPONS.pan.cooldown },
@@ -541,8 +629,11 @@ function frame(now) {
       if (id === game.myId) continue;
       const s = sampleRemote(id, rt);
       av.root.visible = !!s;
-      if (s) { av.setWeapon(s.w); av.update(s.pos, s.vel, s.yaw, s.pitch, s.flags, dt); }
+      if (!s) continue;
+      syncRagdoll(id, av, s.pos, s.vel, s.yaw, s.flags);
+      if (vdt > 0) { av.setWeapon(s.w); av.update(s.pos, s.vel, s.yaw, s.pitch, s.flags, vdt); }
     }
+    ragdolls?.step(vdt);
     renderProjectiles();
 
     const newest = game.snaps.length ? game.snaps[game.snaps.length - 1].tm : 0;
@@ -557,8 +648,9 @@ function frame(now) {
       `net in     ${(net.bytesIn / 1024).toFixed(0)} KB`,
     ]);
   }
-  fx.update(dt);
-  renderer.render(dt, game.joined && !renderer.thirdPerson && !me.dead);
+  fx.update(vdt * (killcam ? 0.35 : 1));
+  const stunnedNow = (me.st.flags & PF.RAGDOLL) !== 0;
+  renderer.render(dt, game.joined && !renderer.thirdPerson && !me.dead && !stunnedNow);
 }
 requestAnimationFrame(frame);
 

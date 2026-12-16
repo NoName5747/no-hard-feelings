@@ -128,7 +128,8 @@ export class Game {
       hp: MAX_HP, dead: false, respawnTick: 0,
       lastHit: null,   // {id, w, tick} who last hurt you, for void-kill credit
       kills: 0, deaths: 0, points: 0,
-      stats: { backstabs: 0, selfDamage: 0, voidDeaths: 0, damageTaken: 0 },
+      stats: { backstabs: 0, selfDamage: 0, voidDeaths: 0, fallDeaths: 0, damageTaken: 0, ragdolls: 0, corpseKicks: 0 },
+      kickCd: new Map(),  // corpseId -> tick when we may kick it again
     };
     initWeaponState(p.st);
     p.col = makePlayerCollider(this.R, this.world, [0, 2, 0]);
@@ -163,6 +164,7 @@ export class Game {
     st.vx = st.vy = st.vz = 0;
     st.yaw = best[3]; st.pitch = 0;
     st.flags = 0;
+    st.stun = 0;
     st.cd = 0; st.mcd = 0;
     p.hp = MAX_HP;
     p.dead = false;
@@ -175,21 +177,37 @@ export class Game {
   // ---------- combat ----------
   /** Hurt someone. attacker may be null (world). opts: {point, knock:{x,y,z}, back} */
   damage(v, attacker, amount, w, opts = {}) {
-    if (v.dead) return;
     const st = v.st;
+    let big = false;
     if (opts.knock) {
-      st.vx += opts.knock.x; st.vz += opts.knock.z;
-      if (opts.knock.y > 0) st.vy = Math.max(st.vy, 0) + opts.knock.y;
+      const k = opts.knock;
+      st.vx += k.x; st.vz += k.z;
+      if (k.y > 0) st.vy = Math.max(st.vy, 0) + k.y;
       st.flags &= ~PF.GROUNDED;   // airborne: no ground friction eating the knockback
+      // huge hits turn you into a ragdoll for a bit
+      if (Math.hypot(k.x, k.z) >= PLAYER.knockStun || k.y >= 7) {
+        big = true;
+        if (!v.dead) {
+          if (!(st.flags & PF.RAGDOLL)) v.stats.ragdolls++;
+          st.stun = Math.max(st.stun | 0, PLAYER.stunTicks);
+          st.flags |= PF.RAGDOLL;
+        }
+      }
+    }
+    const pt = opts.point || st;
+    const P3 = [r4(pt.x), r4(pt.y), r4(pt.z)];
+    if (v.dead) {
+      // corpses don't take damage, but they do fly. Kick them around, it's fine.
+      this.event({ k: EV.HIT, a: attacker ? attacker.id : 0, v: v.id, d: 0, w, p: P3, big: big ? 1 : 0 });
+      return;
     }
     const dmg = Math.min(v.hp, Math.round(amount));
     v.hp -= dmg;
     v.stats.damageTaken += dmg;
     if (attacker === v) v.stats.selfDamage += dmg;
     if (attacker && attacker !== v) v.lastHit = { id: attacker.id, w, tick: this.tick };
-    const pt = opts.point || st;
-    this.event({ k: EV.HIT, a: attacker ? attacker.id : 0, v: v.id, d: dmg, w, p: [r4(pt.x), r4(pt.y), r4(pt.z)], back: opts.back ? 1 : 0 });
-    if (v.hp <= 0) this.kill(v, attacker, w, opts.back ? 'back' : attacker === v ? 'self' : 'normal');
+    this.event({ k: EV.HIT, a: attacker ? attacker.id : 0, v: v.id, d: dmg, w, p: P3, back: opts.back ? 1 : 0, big: big ? 1 : 0 });
+    if (v.hp <= 0) this.kill(v, attacker, w, opts.how || (opts.back ? 'back' : attacker === v ? 'self' : 'normal'));
   }
 
   kill(v, attacker, w, how) {
@@ -199,11 +217,12 @@ export class Game {
     v.respawnTick = this.tick + RESPAWN_TICKS;
     v.deaths++;
     if (how === 'void') v.stats.voidDeaths++;
+    if (how === 'fall') v.stats.fallDeaths++;
     if (attacker && attacker !== v) {
       attacker.kills++;
       attacker.points++;
       if (how === 'back') attacker.stats.backstabs++;
-    } else if (how === 'self' || how === 'void') {
+    } else if (how === 'self' || how === 'void' || how === 'fall') {
       v.points = Math.max(0, v.points - 1);
     }
     this.event({ k: EV.KILL, a: attacker ? attacker.id : 0, v: v.id, w, how, r: Math.random() });
@@ -224,9 +243,10 @@ export class Game {
         simulateInput(p.st, inp, ctx, (res) => this.weapons.onAction(p, inp, res));
         p.ackSeq = inp.seq;
         n++;
+        if (p.st.impact > PLAYER.fallDamageSpeed) this.fallDamage(p);
       }
       if (n === 0) {
-        // Client went quiet (tab hidden / hiccup): keep gravity going so nobody hovers.
+        // Client went quiet (frozen / crashed): keep gravity going so nobody hovers.
         if (++p.starve > STARVE_TICKS) { stepMove(p.st, { b: 0, yaw: p.st.yaw, pitch: p.st.pitch }, ctx); if (process.env.NHF_DEBUG) console.log('[debug] starve step', p.name); }
       } else p.starve = 0;
 
@@ -247,6 +267,7 @@ export class Game {
       p.history.push({ tm, x: p.st.x, y: p.st.y, z: p.st.z, yaw: p.st.yaw, flags: p.st.flags });
       while (p.history.length && p.history[0].tm < tm - HISTORY_MS) p.history.shift();
     }
+    this.kickCorpses();
     this.weapons.stepProjectiles();
     this.world.step();
 
@@ -261,6 +282,34 @@ export class Game {
     if (this.tick % Math.round(TICK_RATE / SNAPSHOT_RATE) === 0) this.sendSnapshot(tm);
   }
 
+  fallDamage(p) {
+    if (p.dead) return;
+    const dmg = (p.st.impact - PLAYER.fallDamageSpeed) * PLAYER.fallDamagePerMs;
+    // if someone launched you recently, the floor was their accomplice
+    const lh = p.lastHit && this.tick - p.lastHit.tick < LAST_HIT_CREDIT_TICKS ? this.players.get(p.lastHit.id) : null;
+    this.damage(p, lh || p, dmg, 'fall', { point: { x: p.st.x, y: p.st.y - PLAYER.halfHeight - PLAYER.radius, z: p.st.z }, how: 'fall' });
+  }
+
+  // Running into a corpse (or a ragdolled friend) punts it.
+  kickCorpses() {
+    for (const v of this.players.values()) {
+      if (!(v.dead || v.st.flags & PF.RAGDOLL)) continue;
+      for (const a of this.players.values()) {
+        if (a === v || a.dead || a.st.flags & PF.RAGDOLL) continue;
+        const dx = v.st.x - a.st.x, dz = v.st.z - a.st.z, dy = v.st.y - a.st.y;
+        const d = Math.hypot(dx, dz);
+        const speed = Math.hypot(a.st.vx, a.st.vz);
+        if (d > 0.95 || Math.abs(dy) > 1.3 || speed < 2) continue;
+        if ((a.kickCd.get(v.id) || 0) > this.tick) continue;
+        a.kickCd.set(v.id, this.tick + 20);
+        const nx = d > 0.01 ? dx / d : a.st.vx / speed, nz = d > 0.01 ? dz / d : a.st.vz / speed;
+        const k = 4 + speed * 0.6;
+        a.stats.corpseKicks++;
+        this.damage(v, a, 0, 'kick', { point: { x: v.st.x, y: v.st.y, z: v.st.z }, knock: { x: nx * k, y: 3.5, z: nz * k } });
+      }
+    }
+  }
+
   event(e) { this.events.push(e); }
 
   scores() {
@@ -273,7 +322,7 @@ export class Game {
       const s = p.st;
       ps.push([
         p.id, r4(s.x), r4(s.y), r4(s.z), r4(s.vx), r4(s.vy), r4(s.vz), r4(s.yaw), r4(s.pitch), s.flags, p.ackSeq, p.teleported ? 1 : 0,
-        p.hp, s.slot, s.cd, s.mcd, s.lb, WEAPONS[s.slots[0]].idx, WEAPONS[s.slots[1]].idx,
+        p.hp, s.slot, s.cd, s.mcd, s.lb, WEAPONS[s.slots[0]].idx, WEAPONS[s.slots[1]].idx, s.stun | 0,
       ]);
       p.teleported = false;
     }

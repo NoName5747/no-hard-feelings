@@ -57,8 +57,8 @@ export class WeaponSystem {
     const vt = this.viewTime(inp);
     const out = [];
     for (const o of this.g.players.values()) {
-      if (o === p || o.dead) continue;
-      const r = this.rewind(o, vt);
+      if (o === p) continue;
+      const r = o.dead ? o.st : this.rewind(o, vt);   // corpses: use where they are now
       out.push({ p: o, pos: r, seg: bodySegment(r, r.flags), yaw: r.yaw });
     }
     return out;
@@ -163,7 +163,7 @@ export class WeaponSystem {
       if (!boom) {
         // direct hit on a player (owner is immune for the first moment)
         for (const o of this.g.players.values()) {
-          if (o.dead || (o.id === pr.owner && pr.age < 0.25)) continue;
+          if (o.dead || (o.id === pr.owner && pr.age < 0.25)) continue; // eggs fly through corpses
           const [a, b] = bodySegment(o.st, o.st.flags);
           if (distPointSegment(v3(pr.x, pr.y, pr.z), a, b) < PLAYER.radius + w.radius) { boom = v3(pr.x, pr.y, pr.z); break; }
         }
@@ -180,7 +180,6 @@ export class WeaponSystem {
     this.g.event({ k: EV.BOOM, id: pr.owner, p: P(c), r: w.splash });
     const owner = this.g.players.get(pr.owner) || null;
     for (const o of this.g.players.values()) {
-      if (o.dead) continue;
       const [a, b] = bodySegment(o.st, o.st.flags);
       const d = Math.max(0, distPointSegment(c, a, b) - PLAYER.radius);
       if (d > w.splash) continue;

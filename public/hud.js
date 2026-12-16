@@ -107,6 +107,13 @@ export class Hud {
     this.deathEl.classList.toggle('hidden', !show);
     if (show) { $('deathBy').innerHTML = byText; this.deathEl.querySelector('h2').textContent = title; }
   }
+  // slow-mo replay banner. While it's up, the big death text waits.
+  killcam(on, html = '') {
+    $('killcam').classList.toggle('hidden', !on);
+    if (on) $('killcamBy').innerHTML = html;
+    this.deathEl.classList.toggle('waiting', on);
+  }
+
   deathTimer(s) { $('deathTimer').textContent = s > 0 ? `Respawning in ${s.toFixed(1)}...` : ''; }
 
   banner(text, sub = '', ms = 1300) {

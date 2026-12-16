@@ -140,6 +140,51 @@ export const sfx = {
     env(g, t, 0.02, 0.35 * vol, 0.14);
     n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + 0.2);
   },
+  // wah wah wah wahhhhh
+  trombone(vol = 1) {
+    if (!ctx) return;
+    const t0 = ctx.currentTime + 0.05;
+    const notes = [[196, 0.42], [185, 0.42], [174.6, 0.42], [164.8, 1.5]];
+    let t = t0;
+    const out = ctx.createGain();
+    out.gain.value = 0.5 * vol;
+    out.connect(master);
+    for (const [f, d] of notes) {
+      const o = ctx.createOscillator(), o2 = ctx.createOscillator(), filt = ctx.createBiquadFilter(), g = ctx.createGain();
+      o.type = 'sawtooth'; o2.type = 'sawtooth';
+      o.frequency.value = f; o2.frequency.value = f * 1.005;
+      filt.type = 'lowpass'; filt.Q.value = 5;
+      // the "wah": filter opens then closes on every note
+      filt.frequency.setValueAtTime(300, t);
+      filt.frequency.exponentialRampToValueAtTime(1500, t + 0.12);
+      filt.frequency.exponentialRampToValueAtTime(450, t + d);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.9, t + 0.04);
+      g.gain.setValueAtTime(0.9, t + d - 0.08);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+      if (d > 1) {
+        // sad wobbly vibrato on the last note
+        const lfo = ctx.createOscillator(), lg = ctx.createGain();
+        lfo.frequency.value = 5.5; lg.gain.value = 5;
+        lfo.connect(lg); lg.connect(o.frequency); lg.connect(o2.frequency);
+        lfo.start(t); lfo.stop(t + d);
+      }
+      o.connect(filt); o2.connect(filt); filt.connect(g).connect(out);
+      o.start(t); o2.start(t); o.stop(t + d + 0.02); o2.stop(t + d + 0.02);
+      t += d;
+    }
+  },
+  // falling-over slide whistle
+  slide(vol = 1) {
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(1900, t);
+    o.frequency.exponentialRampToValueAtTime(380, t + 0.55);
+    env(g, t, 0.03, 0.22 * vol, 0.55);
+    o.connect(g).connect(master); o.start(t); o.stop(t + 0.62);
+  },
   pop(vol = 1) {
     if (!ctx) return;
     const t = ctx.currentTime;

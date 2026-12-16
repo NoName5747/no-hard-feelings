@@ -9,8 +9,8 @@ import { GROUP_PLAYER, GROUP_WORLD, groups } from './constants.js';
 
 /** onAction(res) is called after weapon logic, before movement (server: hit tests; client: effects). */
 export function simulateInput(st, inp, ctx, onAction) {
-  const dead = (st.flags & PF.DEAD) !== 0;
-  const res = stepWeapons(st, inp.b, dead);
+  const helpless = (st.flags & (PF.DEAD | PF.RAGDOLL)) !== 0;
+  const res = stepWeapons(st, inp.b, helpless);
   if (onAction && (res.fire || res.melee || res.swapped)) onAction(res);
   if (res.fire === 'chicken') {
     // the chicken kicks like a mule: push the shooter backwards

@@ -27,10 +27,18 @@ export const PLAYER = {
   stepHeight: 0.45,
   maxSlopeDeg: 50,
   killY: -25,
+  // pain
+  fallDamageSpeed: 13,      // landing faster than this (m/s) hurts
+  fallDamagePerMs: 7,       // hp per m/s above that
+  fallStunSpeed: 15.5,      // landing faster than this ragdolls you
+  stunTicks: 70,            // ragdoll time after a big hit (60 = 1 s)
+  fallStunTicks: 55,
+  knockStun: 10,            // knockback this strong (m/s) ragdolls you
 };
 
 // Physics collision groups: 16 bits membership << 16 | 16 bits filter
 export const GROUP_WORLD = 0x0001;
 export const GROUP_PLAYER = 0x0002;
 export const GROUP_PROP = 0x0004;
+export const GROUP_RAGDOLL = 0x0008;   // client-side cosmetic ragdoll parts
 export const groups = (member, filter) => ((member & 0xffff) << 16) | (filter & 0xffff);

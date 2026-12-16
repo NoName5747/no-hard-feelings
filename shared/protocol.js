@@ -29,8 +29,8 @@ export const S2C = {
 export const EV = {
   SHOT: 'shot',       // { id, w, o, e?: [end...] }   someone fired (tracers/sound for others)
   SWING: 'swing',     // { id }                        frying pan swing
-  HIT: 'hit',         // { a, v, d, w, p, back? }      attacker a damaged victim v by d
-  KILL: 'kill',       // { a, v, w, how, r }           how: 'normal'|'back'|'self'|'void'; r: random 0..1 for feed text
+  HIT: 'hit',         // { a, v, d, w, p, back?, big? } attacker a damaged victim v by d (w: weapon | 'fall' | 'kick')
+  KILL: 'kill',       // { a, v, w, how, r }           how: 'normal'|'back'|'self'|'void'|'fall'; r: random 0..1 for feed text
   BOOM: 'boom',       // { id, p, r }                  egg exploded at p with splash radius r
   SPAWN: 'spawn',     // { id }                        respawned
 };
@@ -60,14 +60,15 @@ export const PF = {
   GROUNDED: 1 << 0,
   CROUCH: 1 << 1,
   DEAD: 1 << 2,
+  RAGDOLL: 1 << 3,     // stunned: flopping around, no control
 };
 
 // Snapshot player state layout (array for compactness):
 // [id, x, y, z, vx, vy, vz, yaw, pitch, flags, ackSeq, teleported(0/1),
-//  hp, slot, fireCooldown, meleeCooldown, lastButtons, slot0WeaponIdx, slot1WeaponIdx]
+//  hp, slot, fireCooldown, meleeCooldown, lastButtons, slot0WeaponIdx, slot1WeaponIdx, stunTicks]
 export const PS = {
   ID: 0, X: 1, Y: 2, Z: 3, VX: 4, VY: 5, VZ: 6, YAW: 7, PITCH: 8, FLAGS: 9, ACK: 10, TELE: 11,
-  HP: 12, SLOT: 13, CD: 14, MCD: 15, LB: 16, S0: 17, S1: 18,
+  HP: 12, SLOT: 13, CD: 14, MCD: 15, LB: 16, S0: 17, S1: 18, STUN: 19,
 };
 // Snapshot projectile layout: [id, weaponIdx, x, y, z, vx, vy, vz, ownerId]
 export const PR = { ID: 0, W: 1, X: 2, Y: 3, Z: 4, VX: 5, VY: 6, VZ: 7, OWNER: 8 };

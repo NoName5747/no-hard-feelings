@@ -36,7 +36,7 @@ export function makePlayerCollider(R, world, pos) {
 }
 
 export function newMoveState(pos = [0, 2, 0], yaw = 0) {
-  return { x: pos[0], y: pos[1], z: pos[2], vx: 0, vy: 0, vz: 0, yaw, pitch: 0, flags: 0 };
+  return { x: pos[0], y: pos[1], z: pos[2], vx: 0, vy: 0, vz: 0, yaw, pitch: 0, flags: 0, stun: 0, impact: 0 };
 }
 
 // Character controllers only collide with the world (and props), never other players.
@@ -49,6 +49,13 @@ const MOVE_FILTER = groups(GROUP_PLAYER, GROUP_WORLD | GROUP_PROP);
  */
 export function stepMove(st, input, ctx, opts = {}) {
   const b = input.b | 0;
+  st.impact = 0;
+  if (st.stun > 0) {
+    // ragdolled: no control until the stars stop spinning
+    st.stun--;
+    if (st.stun === 0) st.flags &= ~PF.RAGDOLL;
+    opts = { ...opts, frozen: true };
+  }
   if (st.flags & PF.DEAD) opts = { ...opts, frozen: true };
   st.yaw = input.yaw;
   st.pitch = Math.max(-1.55, Math.min(1.55, input.pitch));
@@ -111,6 +118,15 @@ export function stepMove(st, input, ctx, opts = {}) {
   }
 
   const nowGrounded = ctx.cc.computedGrounded();
+  if (nowGrounded && !grounded && st.vy < 0) {
+    // landed: remember how hard (server turns it into fall damage), splat if it was a lot
+    const v = -st.vy;
+    st.impact = v;
+    if (v > PLAYER.fallStunSpeed && !(st.flags & PF.DEAD)) {
+      st.stun = Math.max(st.stun | 0, PLAYER.fallStunTicks);
+      st.flags |= PF.RAGDOLL;
+    }
+  }
   if (nowGrounded && st.vy < 0) st.vy = 0;
   st.flags = nowGrounded ? st.flags | PF.GROUNDED : st.flags & ~PF.GROUNDED;
 
