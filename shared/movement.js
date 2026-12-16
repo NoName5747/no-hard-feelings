@@ -49,6 +49,7 @@ const MOVE_FILTER = groups(GROUP_PLAYER, GROUP_WORLD | GROUP_PROP);
  */
 export function stepMove(st, input, ctx, opts = {}) {
   const b = input.b | 0;
+  if (st.flags & PF.DEAD) opts = { ...opts, frozen: true };
   st.yaw = input.yaw;
   st.pitch = Math.max(-1.55, Math.min(1.55, input.pitch));
   const grounded = (st.flags & PF.GROUNDED) !== 0;

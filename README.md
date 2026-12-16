@@ -3,8 +3,9 @@
 A really stupid LAN party shooter for 2–8 friends. Bonk them, bully them, apologise later (optional).
 Everything runs in the browser. The host runs one Node.js process, and everybody else opens a URL.
 
-> **Status:** Milestone 1 of 7. You can connect, walk, sprint, jump, crouch and chat, and see each other's googly eyes wobble.
-> Weapons arrive in milestone 2.
+> **Status:** Milestone 2 of 7. Connect, run around and hurt each other with a frying pan, a rubber chicken shotgun
+> and an egg rocket launcher. You get health, deaths, respawns, a kill feed and a scoreboard.
+> More weapons, ragdolls and bullying arrive in later milestones.
 
 ---
 
@@ -43,11 +44,29 @@ The first player to join is the host (👑).
 | Space | jump |
 | Shift | sprint |
 | Ctrl or C | crouch |
+| Left click | fire your current weapon |
+| Q | swap between your two weapons |
+| F | frying pan (always available) |
 | T | chat |
-| Tab (hold) | player list |
+| Tab (hold) | scoreboard |
 | V | toggle 3rd-person camera (admire yourself) |
 | F3 | network debug overlay |
-| Left/Right click, Q, E, F, 1–4 | fire, alt-fire, swap, interact, melee, emotes (from milestone 2 on) |
+| Right click, E, 1–4 | alt-fire, interact, emotes (later milestones) |
+
+## Weapons (so far)
+
+Everyone spawns with the **Rubber Chicken Shotgun** and the **Egg Rocket Launcher**, plus the **Frying Pan** on F.
+Weapon pedestals and the other dumb weapons come in milestone 4.
+
+| Weapon | What it does |
+|---|---|
+| **Frying Pan** (F) | Melee bonk, 34 damage. Hit someone **from behind** and they're knocked out instantly, with a BONK and a DING that everybody hears. |
+| **Rubber Chicken Shotgun** | 9 pellets, short range, huge knockback, screams every shot. It kicks you backwards too. Shoot the floor to shotgun-jump. |
+| **Egg Rocket Launcher** | Slow lobbed egg with a big splash. Victims get yolk all over their screen. It hurts you too (half damage), so you can egg-jump. |
+
+You have 100 HP (labelled "SELF-ESTEEM") and respawn 3 seconds after dying. A kill is worth 1 point.
+Dying by your own egg, or falling off the world without anyone's help, costs you a point.
+If someone knocked you off within the last 5 seconds, they get the kill.
 
 **Ctrl+W warning:** Chrome won't let a web page block Ctrl+W, so crouch-walking forward could close the tab.
 The game asks "Leave site?" first. If you want to be safe, crouch with **C** instead.
@@ -98,19 +117,23 @@ To remove it later: `sudo ufw delete allow 3000/tcp`.
 
 - `http://<host>:3000/?lag=120` adds about 120 ms of fake round-trip latency on that client, so you can feel prediction and interpolation at work.
 - Press **F3** for the debug overlay. `correction` should stay at `0.0 cm` while you just run and jump around, because the client and server run identical movement code.
-- `NHF_DEBUG=1 npm start` prints the server's average tick cost every 2 s.
+- `NHF_DEBUG=1 npm start` prints the server's average tick cost every 2 s, and how far back in time each shotgun blast was rewound.
+  On Windows PowerShell: `$env:NHF_DEBUG=1; npm start`.
 
 ## How it works (short version)
 
 - **Server** (`server/`): Node + `ws`. It serves the client files and runs the authoritative simulation at **60 Hz** with Rapier physics, and sends snapshots at **30 Hz**.
 - **Client** (`public/`): three.js with plain ES modules and an import map, so there's no build step. `three` and `rapier` are served from `node_modules`, with no CDN.
 - **Shared** (`shared/`): `protocol.js` defines every message type. `movement.js` is the *same* character controller on both sides: the client predicts your movement with it and replays unacknowledged inputs when a snapshot arrives. State is quantised so both sides stay bit-identical. `maps.js` holds map geometry, used both for colliders and for rendering.
-- Other players are rendered about 100 ms in the past, interpolated between snapshots. Every input carries that "view time" so the server can rewind hitboxes for lag-compensated hitscan (milestone 2).
+- Other players are rendered about 100 ms in the past, interpolated between snapshots. Every input carries that "view time".
+  When you shoot, the server rewinds everyone to where *you* saw them (up to 400 ms back) and checks the hit there. That's lag compensation.
+- Weapons: `shared/weapons-config.js` holds the stats and a deterministic fire/cooldown state machine. Client and server both run it, so your own
+  shots, recoil and cooldowns are predicted exactly. Hit detection (`server/weapons.js`) and eggs (simulated projectiles) run only on the server.
 
 ## Roadmap
 
 1. ✅ LAN connect, movement, prediction + interpolation
-2. Frying pan + 2 weapons, health, death, respawn, kill feed
+2. ✅ Frying pan + 2 weapons, health, death, respawn, kill feed
 3. Ragdolls, knockback, kill-cam, sad trombone
 4. All the dumb weapons + pedestals + mystery crate
 5. Bullying mechanics, hat towers, Nemesis

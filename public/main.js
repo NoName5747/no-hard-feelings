@@ -3,14 +3,20 @@
 // snapshot interpolation for everybody else.
 import RAPIER from 'rapier';
 import { DT, INTERP_DELAY_MS, NAME_MAX } from '/shared/constants.js';
-import { C2S, S2C, PS, PF, BTN, r4, sanitizeName } from '/shared/protocol.js';
+import { C2S, S2C, EV, PS, PR, PF, BTN, r4, sanitizeName } from '/shared/protocol.js';
 import { MAPS } from '/shared/maps.js';
-import { buildMapColliders, makeController, makePlayerCollider, newMoveState, stepMove, eyeHeight } from '/shared/movement.js';
+import { buildMapColliders, makeController, makePlayerCollider, newMoveState, eyeHeight } from '/shared/movement.js';
+import { simulateInput, worldRayDist } from '/shared/sim.js';
+import { WEAPONS, WEAPON_LIST, weaponByIdx, initWeaponState, pelletDirs, MAX_HP, RESPAWN_TICKS } from '/shared/weapons-config.js';
+import { aimDir, rayCapsule, v3 } from '/shared/hitmath.js';
+import { PLAYER } from '/shared/constants.js';
+import { Effects } from './effects.js';
+import { esc } from './hud.js';
 import { Net } from './net.js';
 import { Input } from './input.js';
 import { Renderer } from './render.js';
 import { Hud } from './hud.js';
-import { initAudio, sfx } from './audio.js';
+import { initAudio, sfx, distVol } from './audio.js';
 
 const COLORS = ['#ff3b3b', '#3bff6f', '#3b8bff', '#ffe03b', '#ff3bf0', '#3bf7ff', '#ff9a3b', '#a03bff', '#b6ff3b', '#ff6f9f'];
 const DUMB_NAMES = ['Sir Bonks', 'Wet Sock', 'Lil Noodle', 'Gary', 'Big Toe', 'Crouton', 'Moist Pete', 'Doug Prime'];
@@ -20,6 +26,7 @@ const net = new Net();
 const renderer = new Renderer($('game'));
 const input = new Input(renderer.canvas);
 const hud = new Hud();
+const fx = new Effects(renderer.scene);
 
 const game = {
   joined: false,
@@ -27,14 +34,18 @@ const game = {
   hostId: null,
   mapId: null,
   players: new Map(),   // id -> {id, name, color}
-  snaps: [],            // [{tm, k, byId: Map(id -> stateArray)}]
+  snaps: [],            // [{tm, k, byId: Map(id -> stateArray), pr: [projectile...]}]
+  scores: new Map(),    // id -> [id, kills, deaths, points]
 };
 
 // ---------- local prediction state ----------
 let R = null, world = null, cc = null, col = null;
 const me = {
   ready: false,
-  st: newMoveState(),
+  st: Object.assign(newMoveState(), { slot: 0, cd: 0, mcd: 0, lb: 0, slots: ['chicken', 'egg'] }),
+  hp: MAX_HP,
+  dead: false,
+  deathAt: 0,
   prev: { x: 0, y: 0, z: 0 },
   corr: { x: 0, y: 0, z: 0 },     // visual error offset, decays to zero
   pending: [],                     // inputs not yet acked by the server
@@ -100,7 +111,9 @@ input.keyHandlers.KeyT = () => {
 };
 input.keyHandlers.KeyV = () => { renderer.thirdPerson = !renderer.thirdPerson; };
 input.keyHandlers.F3 = () => hud.toggleDebug();
-input.keyHandlers.TabUp = (down) => hud.showBoard(down && game.joined, game.players, game.hostId, game.myId);
+let boardOpen = false;
+input.keyHandlers.TabUp = (down) => { boardOpen = down && game.joined; refreshBoard(); };
+function refreshBoard() { hud.showBoard(boardOpen, game.players, game.hostId, game.myId, game.scores); }
 
 // ---------- network handlers ----------
 net.on(S2C.WELCOME, (m) => {
@@ -111,6 +124,8 @@ net.on(S2C.WELCOME, (m) => {
   for (const p of m.players) addPlayer(p);
   $('menu').classList.add('hidden');
   $('clickToPlay').classList.remove('hidden');
+  hud.showGameHud(true);
+  warmUpShaders();
   hud.chat(null, null, `You joined. ${m.players.length - 1} other victim(s) here.`);
   window.addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = ''; }); // Ctrl+W crouch-walk safety net
 });
@@ -120,6 +135,7 @@ net.on(S2C.LEAVE, (m) => {
   if (p) hud.chat(null, null, `${p.name} rage-quit (probably).`);
   game.players.delete(m.id);
   renderer.removeAvatar(m.id);
+  refreshBoard();
 });
 net.on(S2C.HOST, (m) => {
   game.hostId = m.id;
@@ -132,14 +148,34 @@ net.on(S2C.CHAT, (m) => {
 });
 net.on(S2C.NOTICE, (m) => { $('status').textContent = m.m; hud.chat(null, null, m.m); });
 net.on(S2C.SNAPSHOT, onSnapshot);
+net.on(S2C.EVENTS, (m) => { for (const e of m.e) onEvent(e); });
+net.on(S2C.SCORES, (m) => {
+  game.scores = new Map(m.s.map((r) => [r[0], r]));
+  refreshBoard();
+});
 net.on('close', () => {
   game.joined = false;
   document.exitPointerLock?.();
   $('clickToPlay').classList.add('hidden');
+  hud.showGameHud(false);
+  hud.death(false);
   $('menu').classList.remove('hidden');
   $('join').disabled = true;
   $('status').textContent = 'Disconnected from the server. Refresh the page to rejoin.';
 });
+
+// Draw every effect once, out of sight, so the first chicken blast doesn't
+// stall the game while the GPU compiles shaders.
+function warmUpShaders() {
+  const far = [0, -200, 0];
+  fx.stars(far, 1); fx.feathers(far, { x: 0, z: 0 }, 1); fx.splat(far, 1); fx.tracer(far, [0, -199, 0]); fx.text(far, '!');
+  renderer.setProjectile(-1, 2, 0, -200, 0);
+  for (const id of ['chicken', 'egg']) { renderer.vm.setWeapon(id); renderer.render(0, true); }
+  renderer.vm.pan.visible = true;
+  renderer.renderer.compile(renderer.scene, renderer.camera);
+  renderer.render(0, true);
+  renderer.vm.pan.visible = false;
+}
 
 function addPlayer(p) {
   game.players.set(p.id, p);
@@ -164,7 +200,7 @@ function setupMap(mapId) {
 function onSnapshot(m) {
   const byId = new Map();
   for (const e of m.p) byId.set(e[PS.ID], e);
-  game.snaps.push({ tm: m.tm, k: m.k, byId });
+  game.snaps.push({ tm: m.tm, k: m.k, byId, pr: m.pr || [] });
   while (game.snaps.length > 2 && game.snaps[0].tm < m.tm - 1000) game.snaps.shift();
 
   const e = byId.get(game.myId);
@@ -186,7 +222,7 @@ function onSnapshot(m) {
   copyFromServer(st, e);
   col.setTranslation({ x: st.x, y: st.y, z: st.z });
   const ctx = { cc, col };
-  for (const inp of me.pending) stepMove(st, inp, ctx);   // replay what the server hasn't seen yet
+  for (const inp of me.pending) simulateInput(st, inp, ctx);   // replay what the server hasn't seen yet
   const dx = old.x - st.x, dy = old.y - st.y, dz = old.z - st.z;
   const err = Math.hypot(dx, dy, dz);
   me.lastCorr = err;
@@ -202,6 +238,9 @@ function copyFromServer(st, e) {
   st.vx = e[PS.VX]; st.vy = e[PS.VY]; st.vz = e[PS.VZ];
   st.yaw = e[PS.YAW]; st.pitch = e[PS.PITCH];
   st.flags = e[PS.FLAGS];
+  st.slot = e[PS.SLOT]; st.cd = e[PS.CD]; st.mcd = e[PS.MCD]; st.lb = e[PS.LB];
+  st.slots = [weaponByIdx(e[PS.S0]).id, weaponByIdx(e[PS.S1]).id];
+  me.hp = e[PS.HP];
 }
 
 // ---------- local fixed-step prediction ----------
@@ -214,7 +253,7 @@ function localTick() {
   const wasGrounded = (st.flags & PF.GROUNDED) !== 0;
   const vyBefore = st.vy;
   me.prev = { x: st.x, y: st.y, z: st.z };
-  stepMove(st, inp, { cc, col });
+  simulateInput(st, inp, { cc, col }, (res) => onLocalAction(res, inp));
   me.pending.push(inp);
   window.__nhfTrace?.(inp, st);
   if (me.pending.length > 600) me.pending.shift();
@@ -223,6 +262,133 @@ function localTick() {
   const grounded = (st.flags & PF.GROUNDED) !== 0;
   if (wasGrounded && st.vy > 1 && (b & BTN.JUMP)) sfx.boing(0.5);
   if (!wasGrounded && grounded && vyBefore < -9) sfx.thud(Math.min(1, -vyBefore / 25));
+}
+
+// Predicted feedback for your own shots: instant sound, recoil, tracers.
+// The server decides what actually got hit.
+function onLocalAction(res, inp) {
+  const st = me.st;
+  if (res.swapped) sfx.pop(0.4);
+  if (res.melee || res.fire === 'pan') { renderer.vm.melee(); sfx.swish(0.8); }
+  if (res.fire === 'chicken') {
+    sfx.chicken(0.9);
+    renderer.vm.fire('chicken');
+    renderer.addShake(0.25);
+    const o = v3(st.x, st.y + eyeHeight(st), st.z);
+    const f = aimDir(inp.yaw, inp.pitch);
+    const right = v3(Math.cos(inp.yaw), 0, -Math.sin(inp.yaw));
+    const muzzle = [o.x + f.x * 0.7 + right.x * 0.25, o.y + f.y * 0.7 - 0.22, o.z + f.z * 0.7 + right.z * 0.25];
+    const w = WEAPONS.chicken;
+    for (const d of pelletDirs(inp.seq, inp.yaw, inp.pitch)) {
+      let best = Math.min(w.range, worldRayDist(R, world, o, d, w.range));
+      for (const [id, av] of renderer.avatars) {
+        if (id === game.myId || !av.root.visible) continue;
+        const c = av.root.position;
+        const t = rayCapsule(o, d, v3(c.x, c.y - PLAYER.halfHeight, c.z), v3(c.x, c.y + PLAYER.halfHeight, c.z), PLAYER.radius);
+        if (t >= 0 && t < best) best = t;
+      }
+      fx.tracer(muzzle, [o.x + d.x * best, o.y + d.y * best, o.z + d.z * best]);
+    }
+    fx.feathers(muzzle, f, 5);
+  }
+  if (res.fire === 'egg') {
+    sfx.eggLaunch(0.9);
+    renderer.vm.fire('egg');
+    renderer.addShake(0.12);
+  }
+}
+
+// ---------- gameplay events from the server ----------
+const nameOf = (id) => game.players.get(id)?.name ?? 'Someone';
+const tagOf = (id) => {
+  const p = game.players.get(id);
+  return p ? `<b style="color:${p.color}">${esc(p.name)}</b>` : '<b>a ghost</b>';
+};
+const FEED = {
+  pan: ['{v} got PANNED by {a}', '{a} served {v} a hot pan', '{v} was flattened into a pancake by {a}'],
+  back: ['{v} got BONKED by {a} (from behind, cowardly)', '{a} BONKED {v} from behind. No honour.'],
+  chicken: ['{v} was clucked to death by {a}', '{a} chickened {v} into next week', '{v} got pecked out of existence by {a}'],
+  egg: ['{a} made an omelette out of {v}', '{v} got egg on their face, courtesy of {a}', '{v} was poached by {a}'],
+  selfegg: ['{v} egged themselves. Classic.', '{v} scrambled their own brain', '{v} forgot which end of the egg launcher is which'],
+  self: ['{v} defeated themselves. Impressive.'],
+  voidby: ['{a} yeeted {v} into the void', '{v} was sent to the shadow realm by {a}', '{a} helped {v} find the exit'],
+  void: ['{v} fell out of the world', '{v} forgot how floors work', '{v} went to look for the floor'],
+};
+function feedLine(e) {
+  let key = e.how === 'back' ? 'back' : e.w;
+  if (e.how === 'void') key = e.a ? 'voidby' : 'void';
+  else if (e.how === 'self' || e.a === e.v) key = e.w === 'egg' ? 'selfegg' : 'self';
+  const opts = FEED[key] || FEED.pan;
+  const line = opts[Math.floor(e.r * opts.length) % opts.length];
+  return line.replace('{a}', tagOf(e.a)).replace('{v}', tagOf(e.v));
+}
+
+function distTo(p) {
+  const c = renderer.camera.position;
+  return Math.hypot(p[0] - c.x, p[1] - c.y, p[2] - c.z);
+}
+
+function onEvent(e) {
+  const mine = game.myId;
+  switch (e.k) {
+    case EV.SHOT: {
+      if (e.id === mine) return;
+      const vol = distVol(distTo(e.o));
+      renderer.avatars.get(e.id)?.kick();
+      if (e.w === 'chicken') {
+        sfx.chicken(vol);
+        const start = [e.o[0], e.o[1] - 0.25, e.o[2]];
+        for (const end of e.e || []) fx.tracer(start, end);
+        fx.feathers(start, { x: 0, z: 0 }, 4);
+      } else if (e.w === 'egg') sfx.eggLaunch(vol);
+      break;
+    }
+    case EV.SWING:
+      if (e.id === mine) return;
+      renderer.avatars.get(e.id)?.swing();
+      break;
+    case EV.HIT: {
+      const vol = distVol(distTo(e.p));
+      fx.stars(e.p, e.w === 'pan' ? 9 : Math.min(8, 2 + Math.round(e.d / 10)), e.w === 'pan' ? 1.3 : 1);
+      if (e.w === 'pan') { sfx.bonk(Math.max(0.25, vol)); fx.text(e.p, e.back ? 'BONK!!' : 'BONK', e.back ? '#ff3b3b' : '#ffe03b', e.back ? 1.4 : 0.9); }
+      if (e.a === mine && e.v !== mine) { hud.hit(false); sfx.hitTick(); }
+      if (e.v === mine) {
+        hud.hurt();
+        sfx.oof(0.8);
+        renderer.addShake(Math.min(0.8, 0.15 + e.d / 60));
+        if (e.w === 'egg') hud.yolk(e.d > 40 ? 4 : 2);
+      }
+      if (e.back) {
+        sfx.ding();
+        hud.banner('BONK!', `${esc(nameOf(e.a))} bonked ${esc(nameOf(e.v))} from behind. Coward.`);
+      }
+      break;
+    }
+    case EV.KILL: {
+      hud.feed(feedLine(e), e.a === mine || e.v === mine);
+      if (e.v === mine) {
+        me.deathAt = performance.now();
+        const by = e.a && e.a !== mine ? `by ${tagOf(e.a)} with the ${esc(WEAPONS[e.w]?.name ?? 'void')}` : e.how === 'void' ? 'by gravity' : 'by yourself. Wow.';
+        const title = e.how === 'back' ? 'YOU GOT BONKED' : e.how === 'void' ? 'YOU FELL OFF' : e.how === 'self' ? 'YOU PLAYED YOURSELF'
+          : { pan: 'YOU GOT PANNED', chicken: 'YOU GOT CLUCKED', egg: 'YOU GOT EGGED' }[e.w] || 'YOU DIED (LOL)';
+        hud.death(true, by, title);
+      } else if (e.a === mine) {
+        hud.hit(true);
+        hud.toast(`+1  ${nameOf(e.v)} is sad now`);
+      }
+      break;
+    }
+    case EV.BOOM: {
+      const d = distTo(e.p);
+      fx.splat(e.p, e.r);
+      sfx.splat(distVol(d));
+      if (d < 10) renderer.addShake((1 - d / 10) * 0.5);
+      break;
+    }
+    case EV.SPAWN:
+      if (e.id === mine) { hud.death(false); hud.clearYolk(); sfx.pop(0.7); }
+      break;
+  }
 }
 
 // ---------- remote interpolation ----------
@@ -256,14 +422,41 @@ function sampleRemote(id, rt) {
     yaw: lerpAngle(ea[PS.YAW], eb[PS.YAW], t),
     pitch: L(PS.PITCH),
     flags: t < 0.5 ? ea[PS.FLAGS] : eb[PS.FLAGS],
+    w: heldWeapon(eb),
   };
 }
+function heldWeapon(e) { return weaponByIdx(e[PS.SLOT] ? e[PS.S1] : e[PS.S0]).id; }
 function pack(e, ex) {
   return {
     pos: { x: e[PS.X] + e[PS.VX] * ex, y: e[PS.Y] + e[PS.VY] * ex, z: e[PS.Z] + e[PS.VZ] * ex },
     vel: { x: e[PS.VX], y: e[PS.VY], z: e[PS.VZ] },
     yaw: e[PS.YAW], pitch: e[PS.PITCH], flags: e[PS.FLAGS],
+    w: heldWeapon(e),
   };
+}
+
+// Eggs are ballistic, so extrapolating from the newest snapshot is basically exact
+// and keeps them in sync with the explosion events.
+function renderProjectiles() {
+  const snap = game.snaps[game.snaps.length - 1];
+  if (snap) {
+    const t = Math.max(0, Math.min(0.15, (net.serverNow() - snap.tm) / 1000));
+    for (const p of snap.pr) {
+      const g = weaponByIdx(p[PR.W]).gravity || 0;
+      renderer.setProjectile(p[PR.ID], p[PR.W],
+        p[PR.X] + p[PR.VX] * t, p[PR.Y] + p[PR.VY] * t - 0.5 * g * t * t, p[PR.Z] + p[PR.VZ] * t);
+    }
+  }
+  renderer.sweepProjectiles();
+}
+
+// Put the camera `back` metres behind a point, pulled in if a wall is in the way.
+function orbitCamera(cam, pos, up, yaw, pitch, back) {
+  const o = v3(pos.x, pos.y + up, pos.z);
+  const d = v3(Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+  const dist = Math.min(back, worldRayDist(R, world, o, d, back) - 0.3);
+  const k = Math.max(0.3, dist);
+  cam.position.set(o.x + d.x * k, o.y + d.y * k, o.z + d.z * k);
 }
 
 // ---------- main loop ----------
@@ -315,20 +508,32 @@ function frame(now) {
     me.eye += (eyeHeight(st) - me.eye) * Math.min(1, dt * 14);
     const cam = renderer.camera;
     cam.rotation.set(input.pitch, input.yaw, 0);
-    if (renderer.thirdPerson) {
-      const back = 4;
-      cam.position.set(
-        pos.x + Math.sin(input.yaw) * Math.cos(input.pitch) * back,
-        pos.y + me.eye + 0.4 - Math.sin(input.pitch) * back,
-        pos.z + Math.cos(input.yaw) * Math.cos(input.pitch) * back);
+    me.dead = (st.flags & PF.DEAD) !== 0;
+    if (me.dead) {
+      // look at your own sad corpse from above
+      const pitch = Math.min(-0.35, input.pitch);
+      cam.rotation.set(pitch, input.yaw, 0);
+      orbitCamera(cam, pos, 0.6, input.yaw, pitch, 4.5);
+      hud.deathTimer(Math.max(0, RESPAWN_TICKS / 60 - (performance.now() - me.deathAt) / 1000));
+    } else if (renderer.thirdPerson) {
+      orbitCamera(cam, pos, me.eye + 0.4, input.yaw, input.pitch, 4);
     } else {
       cam.position.set(pos.x, pos.y + me.eye, pos.z);
     }
     const mine = renderer.avatars.get(game.myId);
+    const held = st.slots[st.slot];
     if (mine) {
-      mine.setLocalVisible(renderer.thirdPerson);
+      mine.setLocalVisible(renderer.thirdPerson || me.dead);
+      mine.setWeapon(held);
       mine.update(pos, { x: st.vx, y: st.vy, z: st.vz }, input.yaw, input.pitch, st.flags, dt);
     }
+    renderer.vm.setWeapon(held);
+    renderer.vm.update(dt, Math.hypot(st.vx, st.vz), !(st.flags & PF.GROUNDED));
+    hud.setHealth(me.hp);
+    hud.setWeapons([
+      ...st.slots.map((id, i) => ({ id, key: i === st.slot ? 'LMB' : 'Q', name: WEAPONS[id].name, on: i === st.slot, cd: i === st.slot ? st.cd / WEAPONS[id].cooldown : 0 })),
+      { id: 'pan', key: 'F', name: 'Frying Pan', on: false, cd: st.mcd / WEAPONS.pan.cooldown },
+    ]);
 
     // everybody else: ~100 ms in the past, interpolated
     const rt = renderTime();
@@ -336,8 +541,9 @@ function frame(now) {
       if (id === game.myId) continue;
       const s = sampleRemote(id, rt);
       av.root.visible = !!s;
-      if (s) av.update(s.pos, s.vel, s.yaw, s.pitch, s.flags, dt);
+      if (s) { av.setWeapon(s.w); av.update(s.pos, s.vel, s.yaw, s.pitch, s.flags, dt); }
     }
+    renderProjectiles();
 
     const newest = game.snaps.length ? game.snaps[game.snaps.length - 1].tm : 0;
     hud.setDebug([
@@ -351,9 +557,10 @@ function frame(now) {
       `net in     ${(net.bytesIn / 1024).toFixed(0)} KB`,
     ]);
   }
-  renderer.render();
+  fx.update(dt);
+  renderer.render(dt, game.joined && !renderer.thirdPerson && !me.dead);
 }
 requestAnimationFrame(frame);
 
 // expose for debugging / automated tests
-window.__nhf = { game, me, net, input };
+window.__nhf = { game, me, net, input, renderer };

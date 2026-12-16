@@ -16,10 +16,139 @@ function env(g, t, a, peak, d) {
   g.gain.exponentialRampToValueAtTime(0.0001, t + a + d);
 }
 
+let noiseBuf = null;
+function noise() {
+  if (!noiseBuf) {
+    noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 1, ctx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const s = ctx.createBufferSource();
+  s.buffer = noiseBuf;
+  return s;
+}
+
+function partials(freqs, t, vol, decay, type = 'sine') {
+  const out = ctx.createGain();
+  out.connect(master);
+  freqs.forEach(([f, a, dk], i) => {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type;
+    o.frequency.value = f;
+    env(g, t, 0.002, a * vol, decay * (dk ?? 1));
+    o.connect(g).connect(out);
+    o.start(t); o.stop(t + decay * (dk ?? 1) + 0.05);
+  });
+}
+
 // Distance attenuation helper: vol 0..1 based on distance in metres.
 export function distVol(d) { return Math.max(0, Math.min(1, 1 - d / 40)); }
 
 export const sfx = {
+  // frying pan meets skull: inharmonic metal partials + a thunk
+  bonk(vol = 1) {
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    partials([[210, 0.5], [580, 0.35, 0.8], [1134, 0.25, 0.6], [1876, 0.15, 0.4], [2790, 0.08, 0.3]], t, vol * 0.6, 1.4);
+    const n = noise(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    f.type = 'lowpass'; f.frequency.value = 900;
+    env(g, t, 0.001, 0.6 * vol, 0.06);
+    n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + 0.1);
+  },
+  // the global backstab DING
+  ding(vol = 1) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    partials([[1568, 0.4], [3136, 0.2, 0.7], [4704, 0.1, 0.5], [2093, 0.15, 0.8]], t, vol, 2.2);
+  },
+  // rubber chicken: squeaky vibrato scream through two formants, plus a pop
+  chicken(vol = 1) {
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), lfo = ctx.createOscillator(), lfoG = ctx.createGain();
+    o.type = 'sawtooth';
+    const base = 650 + Math.random() * 200;
+    o.frequency.setValueAtTime(base, t);
+    o.frequency.exponentialRampToValueAtTime(base * 2.1, t + 0.07);
+    o.frequency.exponentialRampToValueAtTime(base * 0.7, t + 0.45);
+    lfo.frequency.value = 28; lfoG.gain.value = 90;
+    lfo.connect(lfoG).connect(o.frequency);
+    const f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 1400; f1.Q.value = 4;
+    const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = 2600; f2.Q.value = 6;
+    const g = ctx.createGain();
+    env(g, t, 0.01, 0.9 * vol, 0.45);
+    o.connect(f1).connect(g); o.connect(f2).connect(g);
+    g.connect(master);
+    o.start(t); lfo.start(t); o.stop(t + 0.5); lfo.stop(t + 0.5);
+    const n = noise(), nf = ctx.createBiquadFilter(), ng = ctx.createGain();
+    nf.type = 'lowpass'; nf.frequency.value = 1800;
+    env(ng, t, 0.001, 0.7 * vol, 0.12);
+    n.connect(nf).connect(ng).connect(master); n.start(t); n.stop(t + 0.15);
+  },
+  // egg launcher: hollow "fwoomp" + rising whistle
+  eggLaunch(vol = 1) {
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(260, t + 0.12);
+    env(g, t, 0.005, 0.6 * vol, 0.18);
+    o.connect(g).connect(master); o.start(t); o.stop(t + 0.22);
+    const w = ctx.createOscillator(), wg = ctx.createGain();
+    w.type = 'sine';
+    w.frequency.setValueAtTime(900, t + 0.05); w.frequency.exponentialRampToValueAtTime(1700, t + 0.5);
+    env(wg, t + 0.05, 0.05, 0.06 * vol, 0.4);
+    w.connect(wg).connect(master); w.start(t + 0.05); w.stop(t + 0.6);
+  },
+  splat(vol = 1) {
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    const n = noise(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    f.type = 'lowpass'; f.Q.value = 6;
+    f.frequency.setValueAtTime(2400, t); f.frequency.exponentialRampToValueAtTime(250, t + 0.35);
+    env(g, t, 0.003, 0.9 * vol, 0.35);
+    n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + 0.4);
+    const o = ctx.createOscillator(), og = ctx.createGain();
+    o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.25);
+    env(og, t, 0.003, 0.7 * vol, 0.25);
+    o.connect(og).connect(master); o.start(t); o.stop(t + 0.3);
+  },
+  // hit confirmation for the attacker: tiny wooden tick
+  hitTick(vol = 1) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    partials([[1800, 0.25], [2700, 0.12]], t, vol, 0.06, 'triangle');
+  },
+  // cartoon "oof" when you get hurt
+  oof(vol = 1) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    o.type = 'sawtooth';
+    const b = 190 + Math.random() * 60;
+    o.frequency.setValueAtTime(b, t); o.frequency.exponentialRampToValueAtTime(b * 0.6, t + 0.22);
+    f.type = 'bandpass'; f.frequency.value = 650; f.Q.value = 3;
+    env(g, t, 0.01, 0.7 * vol, 0.22);
+    o.connect(f).connect(g).connect(master); o.start(t); o.stop(t + 0.26);
+  },
+  swish(vol = 1) {
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    const n = noise(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    f.type = 'bandpass'; f.Q.value = 2;
+    f.frequency.setValueAtTime(600, t); f.frequency.exponentialRampToValueAtTime(3200, t + 0.15);
+    env(g, t, 0.02, 0.35 * vol, 0.14);
+    n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + 0.2);
+  },
+  pop(vol = 1) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(400, t); o.frequency.exponentialRampToValueAtTime(1200, t + 0.08);
+    env(g, t, 0.003, 0.3 * vol, 0.1);
+    o.connect(g).connect(master); o.start(t); o.stop(t + 0.12);
+  },
   boing(vol = 1) {
     if (!ctx) return;
     const t = ctx.currentTime;
