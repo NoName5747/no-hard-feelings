@@ -7,7 +7,7 @@ import { C2S, S2C, EV, PS, PR, PF, BTN, r4, sanitizeName } from '/shared/protoco
 import { MAPS } from '/shared/maps.js';
 import { buildMapColliders, makeController, makePlayerCollider, newMoveState, eyeHeight } from '/shared/movement.js';
 import { simulateInput, worldRayDist } from '/shared/sim.js';
-import { WEAPONS, WEAPON_LIST, weaponByIdx, initWeaponState, pelletDirs, MAX_HP, RESPAWN_TICKS } from '/shared/weapons-config.js';
+import { WEAPONS, WEAPON_LIST, weaponByIdx, initWeaponState, pelletDirs, sniperDir, MAX_HP, RESPAWN_TICKS } from '/shared/weapons-config.js';
 import { aimDir, rayCapsule, v3 } from '/shared/hitmath.js';
 import { PLAYER } from '/shared/constants.js';
 import { Effects } from './effects.js';
@@ -15,7 +15,7 @@ import { RagdollSystem } from './ragdoll.js';
 import { esc } from './hud.js';
 import { Net } from './net.js';
 import { Input } from './input.js';
-import { Renderer } from './render.js';
+import { Renderer, Pedestals } from './render.js';
 import { Hud } from './hud.js';
 import { initAudio, sfx, distVol } from './audio.js';
 
@@ -29,6 +29,7 @@ const input = new Input(renderer.canvas);
 const hud = new Hud();
 const fx = new Effects(renderer.scene);
 const hudEl = document.getElementById('hud');
+const pedestals = new Pedestals(renderer.scene);
 
 const game = {
   joined: false,
@@ -38,10 +39,12 @@ const game = {
   players: new Map(),   // id -> {id, name, color}
   snaps: [],            // [{tm, k, byId: Map(id -> stateArray), pr: [projectile...]}]
   scores: new Map(),    // id -> [id, kills, deaths, points]
+  maps: [],             // [{id, name}] the server offers
+  peds: [],             // pedestal has-weapon flags
 };
 
 // ---------- local prediction state ----------
-let R = null, world = null, cc = null, col = null, ragdolls = null;
+let R = null, world = null, cc = null, col = null, ragdolls = null, simCtx = null;
 let hitStop = 0;          // seconds of visual freeze-frame left (big hits)
 let killcam = null;       // { t, dur, killer, w } while your own death replays in slow-mo
 const KILLCAM_DUR = 2.2;
@@ -116,6 +119,12 @@ input.keyHandlers.KeyT = () => {
 };
 input.keyHandlers.KeyV = () => { renderer.thirdPerson = !renderer.thirdPerson; };
 input.keyHandlers.F3 = () => hud.toggleDebug();
+input.keyHandlers.F4 = (e) => {
+  e.preventDefault?.();
+  const q = renderer.autoQuality ? 2 : (renderer.quality + 2) % 3;  // first press: leave auto, then cycle
+  renderer.setQuality(q, true);
+  hud.toast(`Graphics: ${renderer.qualityName()}`);
+};
 let boardOpen = false;
 input.keyHandlers.TabUp = (down) => { boardOpen = down && game.joined; refreshBoard(); };
 function refreshBoard() { hud.showBoard(boardOpen, game.players, game.hostId, game.myId, game.scores); }
@@ -125,7 +134,9 @@ net.on(S2C.WELCOME, (m) => {
   game.joined = true;
   game.myId = m.id;
   game.hostId = m.hostId;
-  setupMap(m.map);
+  game.maps = m.maps || [];
+  setupMap(m.map, m.peds);
+  updateMapPanel();
   for (const p of m.players) addPlayer(p);
   $('menu').classList.add('hidden');
   $('clickToPlay').classList.remove('hidden');
@@ -142,8 +153,16 @@ net.on(S2C.LEAVE, (m) => {
   renderer.removeAvatar(m.id);
   refreshBoard();
 });
+net.on(S2C.MAP, (m) => {
+  setupMap(m.map, m.peds);
+  updateMapPanel();
+  hud.banner(MAPS[m.map].name.toUpperCase(), 'New map! Scores reset. Nobody is safe.');
+  sfx.honk(0.6);
+});
+net.on(S2C.PEDS, (m) => { game.peds = m.peds; pedestals.setState(m.peds); });
 net.on(S2C.HOST, (m) => {
   game.hostId = m.id;
+  updateMapPanel();
   const p = game.players.get(m.id);
   if (p) hud.chat(null, null, `${p.name} is now the host. Bow.`);
 });
@@ -175,7 +194,7 @@ function warmUpShaders() {
   const far = [0, -200, 0];
   fx.stars(far, 1); fx.feathers(far, { x: 0, z: 0 }, 1); fx.splat(far, 1); fx.tracer(far, [0, -199, 0]); fx.text(far, '!');
   renderer.setProjectile(-1, 2, 0, -200, 0);
-  for (const id of ['chicken', 'egg']) { renderer.vm.setWeapon(id); renderer.render(0, true); }
+  for (const id of ['chicken', 'egg', 'sniper']) { renderer.vm.setWeapon(id); renderer.render(0, true); }
   renderer.vm.pan.visible = true;
   renderer.renderer.compile(renderer.scene, renderer.camera);
   renderer.render(0, true);
@@ -187,16 +206,50 @@ function addPlayer(p) {
   if (!renderer.avatars.has(p.id)) renderer.addAvatar(p, p.id === game.myId);
 }
 
-function setupMap(mapId) {
+// Host-only map picker on the pause (click to play) screen. Everyone else sees what's on.
+function updateMapPanel() {
+  const el = $('mapPanel');
+  const isHost = game.myId === game.hostId;
+  el.classList.remove('hidden');
+  const cur = MAPS[game.mapId]?.name ?? game.mapId;
+  if (!isHost) { el.innerHTML = `<div class="now">Map: <b>${esc(cur)}</b></div><div class="hint">Only the host can change the map.</div>`; return; }
+  el.innerHTML = `<div class="now">You're the host. Pick a map:</div>` +
+    game.maps.map((mp) => `<button data-map="${esc(mp.id)}" class="${mp.id === game.mapId ? 'on' : ''}">${esc(mp.name)}</button>`).join('') +
+    `<div class="hint">Switching resets everyone's score.</div>`;
+  // two clicks to switch, so a frantic "click to play" doesn't nuke everyone's round
+  for (const b of el.querySelectorAll('button')) {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      if (b.dataset.map === game.mapId) return;
+      if (b.dataset.armed) { net.send(C2S.SET_MAP, { map: b.dataset.map }); return; }
+      b.dataset.armed = '1';
+      const label = b.textContent;
+      b.textContent = 'Sure? Click again';
+      setTimeout(() => { delete b.dataset.armed; b.textContent = label; }, 3000);
+    };
+  }
+}
+$('mapPanel').addEventListener('click', (e) => e.stopPropagation());
+
+function setupMap(mapId, peds) {
   game.mapId = mapId;
   const map = MAPS[mapId];
   renderer.buildMap(map);
+  pedestals.build(map.pedestals);
+  game.peds = peds || map.pedestals.map(() => 1);
+  pedestals.setState(game.peds);
+  game.snaps = [];
+  rClock = null;
+  endKillcam();
+  hud.death(false);
+  renderer.sweepProjectiles(); renderer.sweepProjectiles();
   if (world) world.free();
   world = new R.World({ x: 0, y: -22, z: 0 });
   buildMapColliders(R, world, map);
   world.step();
   cc = makeController(world);
   col = makePlayerCollider(R, world, [0, 5, 0]);
+  simCtx = { cc, col, pads: map.pads, zones: map.zones };
   ragdolls = new RagdollSystem(R, world);
   for (const av of renderer.avatars.values()) av.rag = null;
   me.ready = false;
@@ -228,8 +281,7 @@ function onSnapshot(m) {
   const old = { x: st.x, y: st.y, z: st.z };
   copyFromServer(st, e);
   col.setTranslation({ x: st.x, y: st.y, z: st.z });
-  const ctx = { cc, col };
-  for (const inp of me.pending) simulateInput(st, inp, ctx);   // replay what the server hasn't seen yet
+  for (const inp of me.pending) simulateInput(st, inp, simCtx);   // replay what the server hasn't seen yet
   const dx = old.x - st.x, dy = old.y - st.y, dz = old.z - st.z;
   const err = Math.hypot(dx, dy, dz);
   me.lastCorr = err;
@@ -252,7 +304,16 @@ function copyFromServer(st, e) {
 }
 
 // ---------- local fixed-step prediction ----------
-function renderTime() { return net.serverNow() - INTERP_DELAY_MS; }
+// A smooth clock for drawing other players. It runs at real speed and gently
+// drifts (±8%) toward the target, so network bursts never make remotes stutter.
+let rClock = null;
+function advanceRenderClock(dt) {
+  const target = net.serverNow() - net.interpDelay();
+  if (rClock == null || Math.abs(target - rClock) > 250) { rClock = target; return; }
+  const drift = Math.max(-0.08, Math.min(0.08, (target - rClock) / 300));
+  rClock += dt * 1000 * (1 + drift);
+}
+function renderTime() { return rClock ?? net.serverNow() - INTERP_DELAY_MS; }
 
 function localTick() {
   const st = me.st;
@@ -261,7 +322,8 @@ function localTick() {
   const wasGrounded = (st.flags & PF.GROUNDED) !== 0;
   const vyBefore = st.vy;
   me.prev = { x: st.x, y: st.y, z: st.z };
-  simulateInput(st, inp, { cc, col }, (res) => onLocalAction(res, inp));
+  simulateInput(st, inp, simCtx, (res) => onLocalAction(res, inp));
+  if (st.impact === -1) sfx.boing(1);
   me.pending.push(inp);
   window.__nhfTrace?.(inp, st);
   if (me.pending.length > 600) me.pending.shift();
@@ -299,6 +361,27 @@ function onLocalAction(res, inp) {
     }
     fx.feathers(muzzle, f, 5);
   }
+  if (res.fire === 'sniper') {
+    sfx.sniper(1);
+    renderer.vm.fire('sniper');
+    renderer.addShake(0.35);
+    const o = v3(st.x, st.y + eyeHeight(st), st.z);
+    const d = sniperDir(inp.seq, inp.yaw, inp.pitch, (st.flags & PF.SCOPED) !== 0);
+    const w = WEAPONS.sniper;
+    let best = Math.min(w.range, worldRayDist(R, world, o, d, w.range));
+    for (const [id, av] of renderer.avatars) {
+      if (id === game.myId || !av.root.visible) continue;
+      const c = av.root.position;
+      const t = rayCapsule(o, d, v3(c.x, c.y - PLAYER.halfHeight, c.z), v3(c.x, c.y + PLAYER.halfHeight, c.z), PLAYER.radius);
+      if (t >= 0 && t < best) best = t;
+    }
+    const right = v3(Math.cos(inp.yaw), 0, -Math.sin(inp.yaw));
+    const from = st.flags & PF.SCOPED ? [o.x + d.x * 0.5, o.y - 0.15 + d.y * 0.5, o.z + d.z * 0.5]
+      : [o.x + d.x * 1.2 + right.x * 0.3, o.y + d.y * 1.2 - 0.25, o.z + d.z * 1.2 + right.z * 0.3];
+    const end = [o.x + d.x * best, o.y + d.y * best, o.z + d.z * best];
+    fx.tracer(from, end, 0xff5a5a, 0.5);
+    if (best < w.range) fx.stars(end, 3, 0.7);
+  }
   if (res.fire === 'egg') {
     sfx.eggLaunch(0.9);
     renderer.vm.fire('egg');
@@ -318,6 +401,8 @@ const FEED = {
   back: ['{v} got BONKED by {a} (from behind, cowardly)', '{a} BONKED {v} from behind. No honour.'],
   chicken: ['{v} was clucked to death by {a}', '{a} chickened {v} into next week', '{v} got pecked out of existence by {a}'],
   egg: ['{a} made an omelette out of {v}', '{v} got egg on their face, courtesy of {a}', '{v} was poached by {a}'],
+  sniper: ['{a} sniped {v} from {d} m away', '{v} got domed by {a} ({d} m)', '{a} reached out and touched {v} ({d} m)'],
+  noscope: ['{a} NO-SCOPED {v}. Disgusting.', '{v} got no-scoped by {a}. Uninstall.'],
   selfegg: ['{v} egged themselves. Classic.', '{v} scrambled their own brain', '{v} forgot which end of the egg launcher is which'],
   self: ['{v} defeated themselves. Impressive.'],
   voidby: ['{a} yeeted {v} into the void', '{v} was sent to the shadow realm by {a}', '{a} helped {v} find the exit'],
@@ -327,12 +412,13 @@ const FEED = {
 };
 function feedLine(e) {
   let key = e.how === 'back' ? 'back' : e.w;
+  if (e.w === 'sniper' && e.scoped === 0) key = 'noscope';
   if (e.how === 'void') key = e.a ? 'voidby' : 'void';
   else if (e.how === 'fall') key = e.a && e.a !== e.v ? 'fallby' : 'fall';
   else if (e.how === 'self' || e.a === e.v) key = e.w === 'egg' ? 'selfegg' : 'self';
   const opts = FEED[key] || FEED.pan;
   const line = opts[Math.floor(e.r * opts.length) % opts.length];
-  return line.replace('{a}', tagOf(e.a)).replace('{v}', tagOf(e.v));
+  return line.replace('{a}', tagOf(e.a)).replace('{v}', tagOf(e.v)).replace('{d}', e.dist ?? '?');
 }
 
 function distTo(p) {
@@ -353,6 +439,10 @@ function onEvent(e) {
         for (const end of e.e || []) fx.tracer(start, end);
         fx.feathers(start, { x: 0, z: 0 }, 4);
       } else if (e.w === 'egg') sfx.eggLaunch(vol);
+      else if (e.w === 'sniper') {
+        sfx.sniper(Math.max(0.35, vol));   // you hear a sniper from everywhere
+        if (e.e?.[0]) { fx.tracer([e.o[0], e.o[1] - 0.2, e.o[2]], e.e[0], 0xff5a5a, 0.6); fx.stars(e.e[0], 3, 0.7); }
+      }
       break;
     }
     case EV.SWING:
@@ -404,13 +494,13 @@ function onEvent(e) {
         if (mineAv?.rag) mineAv.rag.follow = false;
         const by = e.a && e.a !== mine ? `by ${tagOf(e.a)} with the ${esc(WEAPONS[e.w]?.name ?? 'void')}` : e.how === 'void' ? 'by gravity' : 'by yourself. Wow.';
         const title = e.how === 'back' ? 'YOU GOT BONKED' : e.how === 'void' ? 'YOU FELL OFF' : e.how === 'fall' ? 'GRAVITY WINS' : e.how === 'self' ? 'YOU PLAYED YOURSELF'
-          : { pan: 'YOU GOT PANNED', chicken: 'YOU GOT CLUCKED', egg: 'YOU GOT EGGED' }[e.w] || 'YOU DIED (LOL)';
+          : { pan: 'YOU GOT PANNED', chicken: 'YOU GOT CLUCKED', egg: 'YOU GOT EGGED', sniper: e.scoped === 0 ? 'NO-SCOPED. OUCH.' : 'YOU GOT SNIPED' }[e.w] || 'YOU DIED (LOL)';
         hud.death(true, by, title);
         hud.killcam(true, e.a && e.a !== mine ? `${tagOf(e.a)} got you with the ${esc(WEAPONS[e.w]?.name ?? (e.w === 'fall' ? 'floor' : e.w))}` : 'you did this to yourself');
         hitStop = 0.15;
       } else if (e.a === mine) {
         hud.hit(true);
-        hud.toast(`+1  ${nameOf(e.v)} is sad now`);
+        hud.toast(e.w === 'sniper' ? `+1  ${e.scoped === 0 ? 'NO-SCOPE! ' : ''}${e.dist} m sniped ${nameOf(e.v)}` : `+1  ${nameOf(e.v)} is sad now`);
       }
       break;
     }
@@ -419,6 +509,15 @@ function onEvent(e) {
       fx.splat(e.p, e.r);
       sfx.splat(distVol(d));
       if (d < 10) renderer.addShake((1 - d / 10) * 0.5);
+      break;
+    }
+    case EV.PICKUP: {
+      const pd = MAPS[game.mapId].pedestals[e.i];
+      if (e.id === mine) { sfx.pickup(0.9); hud.toast(`You got the ${WEAPONS[e.w].name}. Be responsible.`); }
+      else {
+        if (pd) sfx.pickup(distVol(distTo(pd.p)) * 0.7);
+        hud.chat(null, null, `${nameOf(e.id)} grabbed the ${WEAPONS[e.w].name}. Uh oh.`);
+      }
       break;
     }
     case EV.SPAWN:
@@ -453,6 +552,23 @@ function syncRagdoll(id, av, pos, vel, yaw, flags) {
     av.rag.target = pos;
     av.rag.targetVel = vel;
   }
+}
+
+// "[E] grab the Long Boi 3000" when you stand next to a loaded pedestal.
+const promptEl = $('prompt');
+let promptText = '';
+function updatePrompt(st) {
+  let txt = '';
+  if (!me.dead) {
+    const list = MAPS[game.mapId].pedestals;
+    for (let i = 0; i < list.length; i++) {
+      const pd = list[i];
+      if (!game.peds[i]) continue;
+      const d = Math.hypot(st.x - pd.p[0], (st.y - PLAYER.halfHeight) - (pd.p[1] + 0.6), st.z - pd.p[2]);
+      if (d < 1.8) { txt = st.slots.includes(pd.w) ? '' : `<b>E</b> grab the ${esc(WEAPONS[pd.w].name)}`; break; }
+    }
+  }
+  if (txt !== promptText) { promptText = txt; promptEl.innerHTML = txt; promptEl.style.display = txt ? 'block' : 'none'; }
 }
 
 // ---------- remote interpolation ----------
@@ -529,6 +645,7 @@ function orbitCamera(cam, pos, up, yaw, pitch, back) {
 const MAX_CATCHUP = 30;
 function simulate(dt) {
   if (!game.joined || !me.ready) return;
+  advanceRenderClock(dt);
   me.acc += dt;
   let n = 0;
   while (me.acc >= DT && n < MAX_CATCHUP) { me.acc -= DT; localTick(); n++; }
@@ -614,6 +731,15 @@ function frame(now) {
       mine.setWeapon(held);
       mine.update(pos, { x: st.vx, y: st.vy, z: st.vz }, input.yaw, input.pitch, st.flags, vdt);
     }
+    // sniper scope: zoom the world camera, slow the mouse, hide the gun
+    const scoped = (st.flags & PF.SCOPED) !== 0 && !me.dead && !stunned && !killcam;
+    if (scoped && !me.wasScoped) sfx.zoom(0.8);
+    me.wasScoped = scoped;
+    const fov = renderer.setZoom(scoped ? WEAPONS.sniper.zoomFov : 80, dt);
+    input.zoom = fov / 80;
+    hudEl.classList.toggle('scoped', fov < 45);
+    renderer.followShadow(pos.x, pos.z);
+    updatePrompt(st);
     renderer.vm.setWeapon(held);
     renderer.vm.update(vdt, Math.hypot(st.vx, st.vz), !(st.flags & PF.GROUNDED));
     hud.setHealth(me.hp);
@@ -623,24 +749,32 @@ function frame(now) {
       { id: 'pan', key: 'F', name: 'Frying Pan', on: false, cd: st.mcd / WEAPONS.pan.cooldown },
     ]);
 
-    // everybody else: ~100 ms in the past, interpolated
+    // everybody else: slightly in the past (adaptive delay), interpolated
     const rt = renderTime();
     for (const [id, av] of renderer.avatars) {
       if (id === game.myId) continue;
       const s = sampleRemote(id, rt);
       av.root.visible = !!s;
-      if (!s) continue;
+      if (!s) { av.setLaser(false); continue; }
       syncRagdoll(id, av, s.pos, s.vel, s.yaw, s.flags);
       if (vdt > 0) { av.setWeapon(s.w); av.update(s.pos, s.vel, s.yaw, s.pitch, s.flags, vdt); }
+      if (s.flags & PF.SCOPED && !(s.flags & (PF.DEAD | PF.RAGDOLL))) {
+        const o = v3(s.pos.x, s.pos.y + PLAYER.eyeOffset, s.pos.z);
+        const d = aimDir(s.yaw, s.pitch);
+        const L = Math.min(120, worldRayDist(R, world, o, d, 120));
+        av.setLaser(true, o, d, L);
+      } else av.setLaser(false);
     }
     ragdolls?.step(vdt);
+    pedestals.update(vdt);
     renderProjectiles();
 
     const newest = game.snaps.length ? game.snaps[game.snaps.length - 1].tm : 0;
     hud.setDebug([
       `fps        ${fps}`,
       `ping       ${net.rtt.toFixed(0)} ms${net.fakeLag ? ` (fake +${net.fakeLag})` : ''}`,
-      `interp buf ${(newest - rt).toFixed(0)} ms ahead of render`,
+      `interp     ${net.interpDelay().toFixed(0)} ms delay, jitter ${net.jitter.toFixed(1)} ms, buf ${(newest - rt).toFixed(0)} ms`,
+      `quality    ${renderer.qualityName()}  (F4 to change)`,
       `pending    ${me.pending.length} inputs`,
       `correction ${(me.lastCorr * 100).toFixed(1)} cm  (${me.corrCount} >1mm, max ${((me.maxCorr || 0) * 100).toFixed(1)} cm)`,
       `players    ${game.players.size}`,
@@ -650,7 +784,8 @@ function frame(now) {
   }
   fx.update(vdt * (killcam ? 0.35 : 1));
   const stunnedNow = (me.st.flags & PF.RAGDOLL) !== 0;
-  renderer.render(dt, game.joined && !renderer.thirdPerson && !me.dead && !stunnedNow);
+  renderer.autoTune(fps, dt);
+  renderer.render(dt, game.joined && !renderer.thirdPerson && !me.dead && !stunnedNow && renderer.camera.fov > 45);
 }
 requestAnimationFrame(frame);
 

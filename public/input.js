@@ -18,6 +18,7 @@ export class Input {
     this.pitch = 0;
     this.sens = Number(localStorage.getItem('nhf.sens')) || 0.0022;
     this.invert = 1;          // random events can flip this later
+    this.zoom = 1;            // <1 while scoped: slower aim so it isn't twitchy
     this.locked = false;
     this.typing = false;      // chat open: ignore game keys
     this.keyHandlers = {};    // code -> fn for non-movement keys (Tab, T, V...)
@@ -39,8 +40,8 @@ export class Input {
       // Clamp crazy spikes some browsers produce on lock
       const dx = Math.max(-300, Math.min(300, e.movementX));
       const dy = Math.max(-300, Math.min(300, e.movementY));
-      this.yaw -= dx * this.sens * this.invert;
-      this.pitch -= dy * this.sens * this.invert;
+      this.yaw -= dx * this.sens * this.invert * this.zoom;
+      this.pitch -= dy * this.sens * this.invert * this.zoom;
       this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch));
     });
     document.addEventListener('pointerlockchange', () => {

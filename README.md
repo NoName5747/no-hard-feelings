@@ -3,8 +3,9 @@
 A really stupid LAN party shooter for 2–8 friends. Bonk them, bully them, apologise later (optional).
 Everything runs in the browser. The host runs one Node.js process, and everybody else opens a URL.
 
-> **Status:** Milestone 3 of 7. Connect, run around and hurt each other with a frying pan, a rubber chicken shotgun
-> and an egg rocket launcher. Big hits and long falls turn you into a ragdoll, and dying gets a slow-motion kill-cam
+> **Status:** Milestone 3 of 7, plus a bonus update. Connect, run around and hurt each other with a frying pan, a rubber
+> chicken shotgun, an egg rocket launcher and a one-shot sniper rifle. Two maps (a small gym and a big backyard),
+> picked by the host. Big hits and long falls turn you into a ragdoll, and dying gets a slow-motion kill-cam
 > and a sad trombone. More weapons and bullying arrive in later milestones.
 
 ---
@@ -50,19 +51,38 @@ The first player to join is the host (👑).
 | T | chat |
 | Tab (hold) | scoreboard |
 | V | toggle 3rd-person camera (admire yourself) |
+| Right click (hold) | look down the sniper scope |
+| E | pick up the weapon on a pedestal (replaces the one in your hands) |
 | F3 | network debug overlay |
-| Right click, E, 1–4 | alt-fire, interact, emotes (later milestones) |
+| F4 | graphics quality: auto → pretty → normal → potato |
+| 1–4 | emotes (later milestones) |
+
+## Maps
+
+The **host** (whoever joined first; shown in the scoreboard) picks the map. Press **Esc** to open the pause screen,
+then click a map name **twice** (the second click confirms). Everyone is moved to the new map at once and the scores reset.
+Everyone else sees which map is on.
+
+| Map | What's there |
+|---|---|
+| **Sweaty Gym** | Small and cramped. Bleachers, a ramp to a balcony (sniper pedestal on it), dodgeball nets. |
+| **Backyard Bonanza** | Big (about 100 × 80 m). A two-storey house with a roof terrace (climb the crates to the attic roof: sniper nest), a treehouse (take the pink bounce pad next to it: second sniper), a swimming pool (swim with Space; falling into it never hurts), hedges for cover, a shed and a giant garden gnome. The east side is an open cliff. Don't go east. |
+
+**Bounce pads** (pink squares) launch you straight up. The landing after a bounce never hurts.
 
 ## Weapons (so far)
 
 Everyone spawns with the **Rubber Chicken Shotgun** and the **Egg Rocket Launcher**, plus the **Frying Pan** on F.
-Weapon pedestals and the other dumb weapons come in milestone 4.
+Better toys sit on **pedestals** (a yellow podium with a weapon spinning above it). Walk up and press **E**: it replaces
+the weapon in your hands. A pedestal refills 25 seconds after someone grabs it, and you lose pedestal weapons when you die.
+The other dumb weapons come in milestone 4.
 
 | Weapon | What it does |
 |---|---|
 | **Frying Pan** (F) | Melee bonk, 34 damage. Hit someone **from behind** and they're knocked out instantly, with a BONK and a DING that everybody hears. |
 | **Rubber Chicken Shotgun** | 9 pellets, short range, huge knockback, screams every shot. It kicks you backwards too. Shoot the floor to shotgun-jump. |
 | **Egg Rocket Launcher** | Slow lobbed egg with a big splash. Victims get yolk all over their screen. It hurts you too (half damage), so you can egg-jump. |
+| **Long Boi 3000** (pedestal only) | Sniper. One hit kills, at any range. Hold **right click** to scope in (big zoom, slower mouse, slower walk); scoped shots go exactly where the dot is. Shots from the hip wobble. While scoped, everyone else sees a red laser and a lens glint coming from you. Slow to reload. Kill feed shows the distance, and NO-SCOPES get called out. |
 
 You have 100 HP (labelled "SELF-ESTEEM") and respawn 3 seconds after dying. A kill is worth 1 point.
 Dying by your own egg, or falling off the world without anyone's help, costs you a point.
@@ -130,6 +150,7 @@ To remove it later: `sudo ufw delete allow 3000/tcp`.
 
 - `http://<host>:3000/?lag=120` adds about 120 ms of fake round-trip latency on that client, so you can feel prediction and interpolation at work.
 - Press **F3** for the debug overlay. `correction` should stay at `0.0 cm` while you just run and jump around, because the client and server run identical movement code.
+  The `interp` line shows how far in the past other players are drawn (it adapts to your connection) and how jittery snapshots arrive.
 - `NHF_DEBUG=1 npm start` prints the server's average tick cost every 2 s, and how far back in time each shotgun blast was rewound.
   On Windows PowerShell: `$env:NHF_DEBUG=1; npm start`.
 
@@ -138,13 +159,24 @@ To remove it later: `sudo ufw delete allow 3000/tcp`.
 - **Server** (`server/`): Node + `ws`. It serves the client files and runs the authoritative simulation at **60 Hz** with Rapier physics, and sends snapshots at **30 Hz**.
 - **Client** (`public/`): three.js with plain ES modules and an import map, so there's no build step. `three` and `rapier` are served from `node_modules`, with no CDN.
 - **Shared** (`shared/`): `protocol.js` defines every message type. `movement.js` is the *same* character controller on both sides: the client predicts your movement with it and replays unacknowledged inputs when a snapshot arrives. State is quantised so both sides stay bit-identical. `maps.js` holds map geometry, used both for colliders and for rendering.
-- Other players are rendered about 100 ms in the past, interpolated between snapshots. Every input carries that "view time".
+- Other players are rendered slightly in the past (60–180 ms, adapted to how evenly snapshots arrive on your connection) and
+  interpolated between snapshots, on a smoothed clock so network bursts never make them stutter. Every input carries that "view time".
+  Server timestamps are simulation time (tick-based), so they're evenly spaced even when Windows wakes the server late.
   When you shoot, the server rewinds everyone to where *you* saw them (up to 400 ms back) and checks the hit there. That's lag compensation.
 - Weapons: `shared/weapons-config.js` holds the stats and a deterministic fire/cooldown state machine. Client and server both run it, so your own
   shots, recoil and cooldowns are predicted exactly. Hit detection (`server/weapons.js`) and eggs (simulated projectiles) run only on the server.
 - Ragdolls (`public/ragdoll.js`) are cosmetic and run in each browser's own Rapier world. The server still owns *where* a body is:
   a spring pulls the ragdoll toward the server position, so a corpse is in the same spot on every screen, while the flopping
   on the way is local. The stun timer is part of the shared movement code, so getting ragdolled is predicted too.
+
+## Performance
+
+- The map is merged into a handful of meshes (a few draw calls instead of hundreds), and effects (stars, feathers, tracers)
+  are pooled, so firing doesn't cause garbage-collection hitches.
+- Shadows follow you around instead of covering the whole map, so they stay sharp on the big map.
+- Graphics quality is **auto** by default: if your fps stays under 45 for a few seconds it drops a level (lower resolution, then
+  no shadows). Press **F4** to pick a level yourself; the choice is remembered per browser.
+- The server consumes each player's inputs at a steady pace, so other people see you move smoothly even on a jittery Wi-Fi.
 
 ## Roadmap
 

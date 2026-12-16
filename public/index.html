@@ -30,6 +30,22 @@
   #status { margin-top: 10px; min-height: 1.2em; color: #c00; font-weight: bold; }
   #clickToPlay h2 { font-size: 42px; color: #ffe03b; text-shadow: 3px 3px 0 #000; margin: 0; }
   #clickToPlay p { opacity: .9; text-align: center; line-height: 1.6; }
+  #mapPanel { margin-top: 18px; background: rgba(0,0,0,.55); padding: 12px 18px; border-radius: 14px; text-align: center; }
+  #mapPanel .now { font-size: 18px; margin-bottom: 8px; }
+  #mapPanel button { font: inherit; font-size: 18px; font-weight: bold; margin: 4px; padding: 6px 14px; background: #ffe03b; border: 3px solid #222; border-radius: 10px; cursor: pointer; box-shadow: 3px 3px 0 #222; }
+  #mapPanel button.on { background: #3bff6f; }
+  #mapPanel button:disabled { opacity: .5; cursor: default; }
+  #mapPanel .hint { font-size: 14px; opacity: .75; margin-top: 6px; }
+  #scope { position: absolute; inset: 0; display: none;
+    background: radial-gradient(circle at center, transparent 0, transparent 36vmin, #111 36.4vmin, #000 100%); }
+  #scope::before, #scope::after { content: ''; position: absolute; background: #000; }
+  #scope::before { left: 50%; top: calc(50% - 36vmin); width: 2px; height: 72vmin; margin-left: -1px; }
+  #scope::after { top: 50%; left: calc(50% - 36vmin); height: 2px; width: 72vmin; margin-top: -1px; }
+  #scope .dot { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #ff2a2a; }
+  #hud.scoped #scope { display: block; }
+  #hud.scoped #crosshair { display: none; }
+  #prompt { position: absolute; left: 50%; top: 62%; transform: translateX(-50%); font-size: 22px; font-weight: bold; color: #fff; text-shadow: 2px 2px 0 #000; display: none; }
+  #prompt b { background: #ffe03b; color: #222; padding: 0 8px; border-radius: 6px; border: 2px solid #222; }
   /* HUD */
   #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
   #crosshair { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; }
@@ -94,7 +110,9 @@
 <div id="hud">
   <div id="yolk"></div>
   <div id="dmgflash"></div>
+  <div id="scope"><div class="dot"></div></div>
   <div id="crosshair"></div>
+  <div id="prompt"></div>
   <div id="hitmarker"></div>
   <div id="hp" class="hidden"><div class="label">SELF-ESTEEM</div><div class="bar"><div class="fill" style="width:100%"></div></div></div>
   <div id="weapons" class="hidden"></div>
@@ -126,7 +144,9 @@
   <h2>CLICK TO PLAY</h2>
   <p>WASD move · Mouse look · Space jump · Shift sprint · C/Ctrl crouch<br>
      Left click fire · Q swap weapon · F frying pan (hit them from behind!)<br>
-     T chat · Tab scores · V 3rd person · F3 debug</p>
+     Right click scope (sniper) · E pick up weapon<br>
+     T chat · Tab scores · V 3rd person · F3 debug · F4 graphics quality</p>
+  <div id="mapPanel" class="hidden"></div>
 </div>
 
 <script type="module" src="/main.js"></script>

@@ -194,6 +194,40 @@ export const sfx = {
     env(g, t, 0.003, 0.3 * vol, 0.1);
     o.connect(g).connect(master); o.start(t); o.stop(t + 0.12);
   },
+  // Long Boi: a big crack, then a silly descending "pew" whistle
+  sniper(vol = 1) {
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    const n = noise(), nf = ctx.createBiquadFilter(), ng = ctx.createGain();
+    nf.type = 'lowpass'; nf.frequency.setValueAtTime(5000, t); nf.frequency.exponentialRampToValueAtTime(300, t + 0.35);
+    env(ng, t, 0.001, 1.0 * vol, 0.4);
+    n.connect(nf).connect(ng).connect(master); n.start(t); n.stop(t + 0.45);
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'square';
+    o.frequency.setValueAtTime(1800, t);
+    o.frequency.exponentialRampToValueAtTime(140, t + 0.5);
+    env(g, t, 0.005, 0.18 * vol, 0.5);
+    o.connect(g).connect(master); o.start(t); o.stop(t + 0.55);
+  },
+  zoom(vol = 1) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(400, t); o.frequency.exponentialRampToValueAtTime(900, t + 0.12);
+    env(g, t, 0.005, 0.12 * vol, 0.14);
+    o.connect(g).connect(master); o.start(t); o.stop(t + 0.16);
+  },
+  pickup(vol = 1) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    [523, 659, 784, 1046].forEach((f, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'square'; o.frequency.value = f;
+      env(g, t + i * 0.06, 0.005, 0.12 * vol, 0.12);
+      o.connect(g).connect(master); o.start(t + i * 0.06); o.stop(t + i * 0.06 + 0.14);
+    });
+  },
   boing(vol = 1) {
     if (!ctx) return;
     const t = ctx.currentTime;

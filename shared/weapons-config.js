@@ -26,6 +26,15 @@ export const WEAPONS = {
     cooldown: 66,
     knockback: 13, lift: 6,
   },
+  sniper: {
+    id: 'sniper', idx: 3, name: 'Long Boi 3000', kind: 'hitscan',
+    damage: 250, range: 160,  // one shot, one very sad friend
+    cooldown: 80,
+    hipSpread: 0.06,          // unscoped shots wander. Scope in (RMB) to be accurate
+    knockback: 14, lift: 6,
+    zoomFov: 20, scopedSpeed: 0.55,
+    pedestal: true,           // not in the starting loadout: grab it from a pedestal
+  },
 };
 export const WEAPON_LIST = Object.values(WEAPONS).sort((a, b) => a.idx - b.idx);
 export const weaponByIdx = (i) => WEAPON_LIST[i] || WEAPONS.pan;
@@ -70,6 +79,18 @@ export function stepWeapons(st, b, dead) {
     }
   }
   return out;
+}
+
+// Sniper bullet direction: dead on when scoped, deterministic wobble from the hip.
+export function sniperDir(seq, yaw, pitch, scoped) {
+  const f = aimDir(yaw, pitch);
+  if (scoped) return f;
+  const r = rng(seq * 2246822519 + 7);
+  const ang = r() * Math.PI * 2, rad = WEAPONS.sniper.hipSpread * (0.35 + r() * 0.65);
+  const right = v3(Math.cos(yaw), 0, -Math.sin(yaw));
+  const up = v3(Math.sin(yaw) * Math.sin(pitch), Math.cos(pitch), Math.cos(yaw) * Math.sin(pitch));
+  const sx = Math.cos(ang) * rad, sy = Math.sin(ang) * rad;
+  return norm(v3(f.x + right.x * sx + up.x * sy, f.y + right.y * sx + up.y * sy, f.z + right.z * sx + up.z * sy));
 }
 
 // Chicken pellet directions for a given shot: deterministic per input seq.

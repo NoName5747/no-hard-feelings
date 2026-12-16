@@ -4,13 +4,20 @@
 import { stepWeapons, WEAPONS } from './weapons-config.js';
 import { stepMove } from './movement.js';
 import { aimDir } from './hitmath.js';
-import { PF } from './protocol.js';
+import { PF, BTN } from './protocol.js';
 import { GROUP_PLAYER, GROUP_WORLD, groups } from './constants.js';
+
+const NO_OPTS = {};
+const SCOPED_OPTS = { speedMul: WEAPONS.sniper.scopedSpeed };
 
 /** onAction(res) is called after weapon logic, before movement (server: hit tests; client: effects). */
 export function simulateInput(st, inp, ctx, onAction) {
   const helpless = (st.flags & (PF.DEAD | PF.RAGDOLL)) !== 0;
+  // Scope state is decided before firing, so a scoped shot is an accurate shot.
+  const scoped = !helpless && (inp.b & BTN.ALT) && st.slots[st.slot] === 'sniper';
+  st.flags = scoped ? st.flags | PF.SCOPED : st.flags & ~PF.SCOPED;
   const res = stepWeapons(st, inp.b, helpless);
+  if (res.swapped) st.flags &= ~PF.SCOPED;
   if (onAction && (res.fire || res.melee || res.swapped)) onAction(res);
   if (res.fire === 'chicken') {
     // the chicken kicks like a mule: push the shooter backwards
@@ -19,7 +26,7 @@ export function simulateInput(st, inp, ctx, onAction) {
     st.vx -= f.x * k; st.vz -= f.z * k;
     if (f.y < -0.5) st.vy = Math.max(st.vy, -f.y * k * 1.4);  // shotgun-jump off the floor
   }
-  stepMove(st, inp, ctx);
+  stepMove(st, inp, ctx, st.flags & PF.SCOPED ? SCOPED_OPTS : NO_OPTS);
   return res;
 }
 

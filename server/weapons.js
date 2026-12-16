@@ -2,7 +2,7 @@
 // simulated projectiles (eggs). All damage goes through game.damage().
 import { DT, PLAYER } from '../shared/constants.js';
 import { EV, PF, r4 } from '../shared/protocol.js';
-import { WEAPONS, pelletDirs } from '../shared/weapons-config.js';
+import { WEAPONS, pelletDirs, sniperDir } from '../shared/weapons-config.js';
 import { aimDir, rayCapsule, distPointSegment, sub, norm, dot, len, v3 } from '../shared/hitmath.js';
 import { eyeHeight } from '../shared/movement.js';
 import { worldRayDist } from '../shared/sim.js';
@@ -50,6 +50,7 @@ export class WeaponSystem {
     if (res.melee || res.fire === 'pan') this.melee(p, inp);
     else if (res.fire === 'chicken') this.chicken(p, inp);
     else if (res.fire === 'egg') this.launchEgg(p, inp);
+    else if (res.fire === 'sniper') this.sniper(p, inp);
   }
 
   // Other living players, rewound to what the shooter saw.
@@ -95,6 +96,29 @@ export class WeaponSystem {
         knock: v3(dir.x * kb, w.lift * e.n, dir.z * kb),
       });
     }
+  }
+
+  // One bullet, very far, very rude. Scoped = pinpoint, hip fire wobbles.
+  sniper(p, inp) {
+    const w = WEAPONS.sniper;
+    const scoped = (p.st.flags & PF.SCOPED) !== 0;
+    const o = this.eye(p.st);
+    const d = sniperDir(inp.seq, inp.yaw, inp.pitch, scoped);
+    let best = Math.min(w.range, worldRayDist(this.g.R, this.g.world, o, d, w.range));
+    let victim = null;
+    for (const t of this.targets(p, inp)) {
+      const hitT = rayCapsule(o, d, t.seg[0], t.seg[1], PLAYER.radius + 0.05);
+      if (hitT >= 0 && hitT < best) { best = hitT; victim = t; }
+    }
+    const end = v3(o.x + d.x * best, o.y + d.y * best, o.z + d.z * best);
+    this.g.event({ k: EV.SHOT, id: p.id, w: 'sniper', o: P(o), e: [P(end)] });
+    if (!victim) return;
+    const flat = norm(v3(d.x, 0, d.z));
+    this.g.damage(victim.p, p, w.damage, 'sniper', {
+      point: end,
+      knock: v3(flat.x * w.knockback, w.lift, flat.z * w.knockback),
+      extra: { dist: Math.round(best), scoped: scoped ? 1 : 0 },
+    });
   }
 
   melee(p, inp) {
@@ -168,9 +192,9 @@ export class WeaponSystem {
           if (distPointSegment(v3(pr.x, pr.y, pr.z), a, b) < PLAYER.radius + w.radius) { boom = v3(pr.x, pr.y, pr.z); break; }
         }
       }
-      if (!boom && (pr.age > w.life || pr.y < PLAYER.killY)) boom = pr.y < PLAYER.killY ? null : v3(pr.x, pr.y, pr.z);
+      if (!boom && (pr.age > w.life || pr.y < this.g.killY)) boom = pr.y < this.g.killY ? null : v3(pr.x, pr.y, pr.z);
       if (boom) this.explode(pr, boom);
-      else if (pr.age <= w.life && pr.y >= PLAYER.killY) keep.push(pr);
+      else if (pr.age <= w.life && pr.y >= this.g.killY) keep.push(pr);
     }
     this.projectiles = keep;
   }

@@ -13,6 +13,7 @@ export class Net {
     this.offset = null;          // serverTime ≈ performance.now() + offset
     this.fakeLag = FAKE_LAG;
     this.bytesIn = 0;
+    this.jitter = 4;             // ms, how unevenly snapshots arrive
   }
 
   on(type, fn) { this.handlers[type] = fn; }
@@ -47,8 +48,16 @@ export class Net {
   // Track it smoothly so render time never jumps backwards.
   syncClock(serverTm) {
     const sample = serverTm - performance.now();
-    if (this.offset == null || Math.abs(sample - this.offset) > 500) this.offset = sample;
-    else this.offset += (sample - this.offset) * (sample > this.offset ? 0.1 : 0.02);
+    if (this.offset == null || Math.abs(sample - this.offset) > 500) { this.offset = sample; return; }
+    const dev = Math.abs(sample - this.offset);
+    this.jitter += (Math.min(dev, 150) - this.jitter) * 0.05;
+    this.offset += (sample - this.offset) * (sample > this.offset ? 0.1 : 0.02);
+  }
+
+  // How far in the past to draw other players: enough to always have a snapshot on both
+  // sides (1.5 snapshot intervals) plus a margin for this connection's jitter.
+  interpDelay() {
+    return Math.max(60, Math.min(180, 50 + this.jitter * 2.5 + 8 + (this.fakeLag ? 10 : 0)));
   }
 
   serverNow() { return performance.now() + (this.offset ?? 0); }

@@ -1,7 +1,7 @@
 // Every message that crosses the wire is defined here. Messages are JSON
 // objects with a short `t` (type) field. Keep it boring and greppable.
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 // Client -> Server
 export const C2S = {
@@ -9,6 +9,7 @@ export const C2S = {
   INPUT: 'in',        // { c: [[seq, buttons, yaw, pitch, viewTime], ...] }
   PING: 'ping',       // { c: clientTimeMs }
   CHAT: 'chat',       // { m: text }
+  SET_MAP: 'setmap',  // { map }   host only: switch map (resets the round)
 };
 
 // Server -> Client
@@ -23,6 +24,8 @@ export const S2C = {
   HOST: 'host',       // { id }  host changed
   EVENTS: 'ev',       // { e: [event...] }  gameplay events from one server tick (see EV)
   SCORES: 'scores',   // { s: [[id, kills, deaths, points], ...] }
+  MAP: 'map',         // { map, peds }  the host switched maps: rebuild everything
+  PEDS: 'peds',       // { peds: [0|1...] }  which weapon pedestals currently hold a weapon
 };
 
 // Gameplay event kinds inside S2C.EVENTS. Positions are [x,y,z].
@@ -33,6 +36,7 @@ export const EV = {
   KILL: 'kill',       // { a, v, w, how, r }           how: 'normal'|'back'|'self'|'void'|'fall'; r: random 0..1 for feed text
   BOOM: 'boom',       // { id, p, r }                  egg exploded at p with splash radius r
   SPAWN: 'spawn',     // { id }                        respawned
+  PICKUP: 'pickup',   // { id, w, i }                  player id took weapon w from pedestal i
 };
 
 // Input button bitmask
@@ -61,6 +65,8 @@ export const PF = {
   CROUCH: 1 << 1,
   DEAD: 1 << 2,
   RAGDOLL: 1 << 3,     // stunned: flopping around, no control
+  SCOPED: 1 << 4,      // looking down a sniper scope (slow walk)
+  BOUNCE: 1 << 5,      // launched by a bounce pad: the next landing doesn't hurt
 };
 
 // Snapshot player state layout (array for compactness):

@@ -18,21 +18,44 @@ const blobTex = (() => {
   const t = new THREE.CanvasTexture(c); return t;
 })();
 
+// Sprites and tracer lines are pooled and reused: a chicken blast spawns dozens
+// of them, and allocating new materials every shot made the GC hiccup.
+const MAX_PARTS = 500;
+
 export class Effects {
   constructor(scene) {
     this.scene = scene;
-    this.parts = [];   // {obj, vel, life, max, spin, grav, fade, grow}
+    this.parts = [];   // live: {obj, vel, life, max, spin, grav, size, grow}
     this.lines = [];
+    this.freeSprites = [];
+    this.freeLines = [];
   }
 
   spawnSprite(tex, color, pos, vel, life, size, opts = {}) {
-    const mat = new THREE.SpriteMaterial({ map: tex, color, transparent: true, depthWrite: false });
-    const s = new THREE.Sprite(mat);
+    if (this.parts.length >= MAX_PARTS) this.retire(0);
+    let s = this.freeSprites.pop();
+    if (!s) {
+      s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+      this.scene.add(s);
+    }
+    s.material.map = tex;
+    s.material.color.set(color);
+    s.material.rotation = 0;
+    s.material.opacity = 1;
+    s.visible = true;
     s.position.copy(pos);
     s.scale.setScalar(size);
-    this.scene.add(s);
+    s.userData.aspect = 1;
     this.parts.push({ obj: s, vel, life, max: life, spin: opts.spin ?? 0, grav: opts.grav ?? 0, size, grow: opts.grow ?? 0 });
     return s;
+  }
+
+  retire(i) {
+    const p = this.parts[i];
+    p.obj.visible = false;
+    if (p.obj.userData.ownTex) { p.obj.userData.ownTex.dispose(); p.obj.userData.ownTex = null; }
+    this.freeSprites.push(p.obj);
+    this.parts.splice(i, 1);
   }
 
   stars(p, n = 6, scale = 1) {
@@ -65,12 +88,22 @@ export class Effects {
     this.spawnSprite(blobTex, 0xfff3b0, pos, new THREE.Vector3(), 0.25, r * 0.8, { grow: 4 });
   }
 
-  tracer(from, to, color = 0xffe03b) {
-    const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...from), new THREE.Vector3(...to)]);
-    const m = new THREE.LineBasicMaterial({ color, transparent: true });
-    const l = new THREE.Line(g, m);
-    this.scene.add(l);
-    this.lines.push({ obj: l, life: 0.14, max: 0.14 });
+  tracer(from, to, color = 0xffe03b, life = 0.14) {
+    let l = this.freeLines.pop();
+    if (!l) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+      l = new THREE.Line(g, new THREE.LineBasicMaterial({ transparent: true }));
+      l.frustumCulled = false;
+      this.scene.add(l);
+    }
+    const a = l.geometry.attributes.position;
+    a.setXYZ(0, from[0], from[1], from[2]); a.setXYZ(1, to[0], to[1], to[2]);
+    a.needsUpdate = true;
+    l.material.color.set(color);
+    l.material.opacity = 1;
+    l.visible = true;
+    this.lines.push({ obj: l, life, max: life });
   }
 
   // floating comic text: "BONK!", "+1", etc.
@@ -92,13 +125,7 @@ export class Effects {
     for (let i = this.parts.length - 1; i >= 0; i--) {
       const p = this.parts[i];
       p.life -= dt;
-      if (p.life <= 0) {
-        this.scene.remove(p.obj);
-        p.obj.material.dispose();
-        p.obj.userData.ownTex?.dispose();
-        this.parts.splice(i, 1);
-        continue;
-      }
+      if (p.life <= 0) { this.retire(i); continue; }
       p.vel.y -= p.grav * dt;
       p.obj.position.addScaledVector(p.vel, dt);
       p.obj.material.rotation += p.spin * dt;
@@ -113,7 +140,8 @@ export class Effects {
       const l = this.lines[i];
       l.life -= dt;
       if (l.life <= 0) {
-        this.scene.remove(l.obj); l.obj.geometry.dispose(); l.obj.material.dispose();
+        l.obj.visible = false;
+        this.freeLines.push(l.obj);
         this.lines.splice(i, 1);
       } else l.obj.material.opacity = l.life / l.max;
     }

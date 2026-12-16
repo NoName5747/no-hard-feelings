@@ -8,7 +8,9 @@ import { eulerToQuat } from './maps.js';
 export function buildMapColliders(R, world, map) {
   for (const b of map.boxes) {
     if (b.solid === false) continue;
-    const d = R.ColliderDesc.cuboid(b.s[0] / 2, b.s[1] / 2, b.s[2] / 2)
+    const d = (b.shape === 'cyl'
+      ? R.ColliderDesc.cylinder(b.s[1] / 2, b.s[0] / 2)
+      : R.ColliderDesc.cuboid(b.s[0] / 2, b.s[1] / 2, b.s[2] / 2))
       .setTranslation(b.p[0], b.p[1], b.p[2])
       .setCollisionGroups(groups(GROUP_WORLD, 0xffff))
       .setFriction(0.8);
@@ -117,8 +119,24 @@ export function stepMove(st, input, ctx, opts = {}) {
     if (vn < 0) { st.vx -= n.x * vn; st.vy -= n.y * vn; st.vz -= n.z * vn; }
   }
 
+  // water (e.g. a pool): sink slowly, swim up with jump, never splat
+  const zones = ctx.zones;
+  let wet = false;
+  if (zones) for (const zn of zones) {
+    if (st.x > zn.min[0] && st.x < zn.max[0] && st.z > zn.min[2] && st.z < zn.max[2] &&
+        st.y - PLAYER.halfHeight < zn.max[1] && st.y > zn.min[1]) { wet = true; break; }
+  }
+  if (wet) {
+    st.vx *= 0.96; st.vz *= 0.96;
+    if (st.vy < -3) st.vy *= 0.85;
+    if ((b & BTN.JUMP) && !opts.frozen) st.vy = Math.max(st.vy, 4.5);
+    st.flags |= PF.BOUNCE;  // reuse: "next landing is soft"
+  }
+
   const nowGrounded = ctx.cc.computedGrounded();
-  if (nowGrounded && !grounded && st.vy < 0) {
+  if (nowGrounded && !grounded && st.vy < 0 && (st.flags & PF.BOUNCE)) {
+    st.flags &= ~PF.BOUNCE;   // pad launches and pools always land softly
+  } else if (nowGrounded && !grounded && st.vy < 0) {
     // landed: remember how hard (server turns it into fall damage), splat if it was a lot
     const v = -st.vy;
     st.impact = v;
@@ -129,6 +147,21 @@ export function stepMove(st, input, ctx, opts = {}) {
   }
   if (nowGrounded && st.vy < 0) st.vy = 0;
   st.flags = nowGrounded ? st.flags | PF.GROUNDED : st.flags & ~PF.GROUNDED;
+
+  // bounce pads: stand on one and get yeeted straight up
+  const pads = ctx.pads;
+  if (nowGrounded && pads && !(st.flags & PF.DEAD)) {
+    const feet = st.y - PLAYER.halfHeight - PLAYER.radius;
+    for (const pd of pads) {
+      if (Math.abs(st.x - pd.p[0]) < pd.s[0] / 2 + 0.2 && Math.abs(st.z - pd.p[2]) < pd.s[2] / 2 + 0.2 &&
+          Math.abs(feet - (pd.p[1] + pd.s[1] / 2)) < 0.25) {
+        st.vy = pd.v;
+        st.flags = (st.flags & ~PF.GROUNDED) | PF.BOUNCE;
+        st.impact = -1;       // tells clients to play the boing
+        break;
+      }
+    }
+  }
 
   // Quantize so the server's state is bit-identical to what it sends.
   // Client replays then start from exactly the same numbers -> no drift.

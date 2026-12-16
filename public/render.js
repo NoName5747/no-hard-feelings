@@ -11,6 +11,8 @@ export class Renderer {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(this.renderer.domElement);
+    this.quality = null;
+    this.autoQuality = true;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(80, window.innerWidth / window.innerHeight, 0.05, 300);
@@ -27,6 +29,8 @@ export class Renderer {
     sc.left = -30; sc.right = 30; sc.top = 30; sc.bottom = -30; sc.near = 1; sc.far = 80;
     sun.shadow.bias = -0.0005;
     this.scene.add(sun);
+    this.scene.add(sun.target);
+    this.sun = sun;
 
     this.mapGroup = new THREE.Group();
     this.scene.add(this.mapGroup);
@@ -44,6 +48,11 @@ export class Renderer {
     this.vm = new ViewModel();
     this.vmScene.add(this.vm.root);
 
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem('nhf.quality')); } catch {}
+    this.autoQuality = saved ? saved.auto !== false : true;
+    this.setQuality(saved ? saved.q : 2);
+
     this.projectiles = new Map(); // id -> mesh
     this.shake = 0;
 
@@ -58,31 +67,89 @@ export class Renderer {
 
   get canvas() { return this.renderer.domElement; }
 
+  // Static map boxes get baked into one mesh per material: a few draw calls instead
+  // of hundreds. That's most of the frame-time win on bigger maps.
   buildMap(map) {
+    this.mapGroup.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
     this.mapGroup.clear();
     this.scene.background = new THREE.Color(map.sky);
-    if (map.fog) this.scene.fog = new THREE.Fog(map.fog[0], map.fog[1], map.fog[2]);
-    const geo = new THREE.BoxGeometry(1, 1, 1);
-    const mats = new Map();
+    this.scene.fog = map.fog ? new THREE.Fog(map.fog[0], map.fog[1], map.fog[2]) : null;
+    this.camera.far = map.viewDist || 300;
+    this.camera.updateProjectionMatrix();
+    const groups = new Map(); // key -> {mat, cast, geos[]}
+    const tmp = new THREE.Object3D();
     for (const b of map.boxes) {
-      const key = b.c + (b.tag === 'net' ? ':net' : '');
-      let mat = mats.get(key);
-      if (!mat) {
-        mat = b.tag === 'net'
-          ? new THREE.MeshLambertMaterial({ color: b.c, transparent: true, opacity: 0.45 })
+      if (b.hidden) continue;
+      const kind = b.tag === 'net' ? 'net' : b.tag === 'water' ? 'water' : '';
+      const cast = b.tag !== 'floor' && b.solid !== false && !kind;
+      const key = b.c + ':' + kind + ':' + cast;
+      let g = groups.get(key);
+      if (!g) {
+        const mat = kind === 'net' ? new THREE.MeshLambertMaterial({ color: b.c, transparent: true, opacity: 0.45 })
+          : kind === 'water' ? new THREE.MeshLambertMaterial({ color: b.c, transparent: true, opacity: 0.6, depthWrite: false })
           : new THREE.MeshLambertMaterial({ color: b.c });
-        mats.set(key, mat);
+        g = { mat, cast, kind, geos: [] };
+        groups.set(key, g);
       }
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(...b.p);
-      m.scale.set(...b.s);
-      if (b.r) m.rotation.set(...b.r);
-      m.castShadow = b.tag !== 'floor' && b.solid !== false;
-      m.receiveShadow = true;
+      tmp.position.set(...b.p);
+      tmp.rotation.set(...(b.r || [0, 0, 0]));
+      tmp.scale.set(...b.s);
+      tmp.updateMatrix();
+      const geo = (b.shape === 'cyl' ? cylGeo : boxGeo).clone();
+      geo.applyMatrix4(tmp.matrix);
+      g.geos.push(geo);
+    }
+    for (const g of groups.values()) {
+      const m = new THREE.Mesh(mergeGeometries(g.geos), g.mat);
+      for (const geo of g.geos) geo.dispose();
+      m.castShadow = g.cast;
+      m.receiveShadow = g.kind !== 'water';
+      if (g.kind) m.renderOrder = 1;
       m.matrixAutoUpdate = false;
-      m.updateMatrix();
       this.mapGroup.add(m);
     }
+  }
+
+  // ---------- quality ----------
+  // 0 potato (no shadows, low res), 1 normal, 2 pretty. Auto-drops when fps sags.
+  setQuality(q, manual = false) {
+    q = Math.max(0, Math.min(2, q));
+    if (manual) this.autoQuality = false;
+    if (q === this.quality) return;
+    const hadShadows = this.quality == null || this.quality > 0;
+    this.quality = q;
+    const dpr = window.devicePixelRatio || 1;
+    this.renderer.setPixelRatio(q === 0 ? Math.min(dpr, 0.75) : q === 1 ? Math.min(dpr, 1) : Math.min(dpr, 1.5));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    const size = q === 2 ? 2048 : 1024;
+    if (this.sun.shadow.mapSize.x !== size) {
+      this.sun.shadow.mapSize.set(size, size);
+      this.sun.shadow.map?.dispose(); this.sun.shadow.map = null;
+    }
+    this.sun.castShadow = q > 0;
+    if (hadShadows !== (q > 0)) {
+      // shader programs differ with/without shadows: one-off recompile
+      this.scene.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true; });
+    }
+    try { localStorage.setItem('nhf.quality', JSON.stringify({ q, auto: this.autoQuality })); } catch {}
+  }
+  qualityName() { return ['potato', 'normal', 'pretty'][this.quality] + (this.autoQuality ? ' (auto)' : ''); }
+  // called every frame with the measured fps
+  autoTune(fps, dt) {
+    if (!this.autoQuality || !fps) return;
+    this.lowFpsTime = fps < 45 ? (this.lowFpsTime || 0) + dt : 0;
+    if (this.lowFpsTime > 3 && this.quality > 0) { this.lowFpsTime = 0; this.setQuality(this.quality - 1); }
+  }
+
+  // Shadows only matter near you: the shadow camera follows the player in texel-sized steps
+  // (so shadow edges don't shimmer), which keeps them sharp on big maps too.
+  followShadow(x, z) {
+    const sun = this.sun;
+    const step = 60 / sun.shadow.mapSize.x * 4;
+    const cx = Math.round(x / step) * step, cz = Math.round(z / step) * step;
+    sun.position.set(cx + 12, 25, cz + 8);
+    sun.target.position.set(cx, 0, cz);
+    sun.target.updateMatrixWorld();
   }
 
   // ---------- players ----------
@@ -121,6 +188,14 @@ export class Renderer {
     }
   }
 
+  // Sniper zoom: smoothly change the world camera FOV (the viewmodel keeps its own).
+  setZoom(targetFov, dt) {
+    const c = this.camera;
+    const f = c.fov + (targetFov - c.fov) * Math.min(1, dt * 18);
+    if (Math.abs(f - c.fov) > 0.01) { c.fov = Math.abs(f - targetFov) < 0.05 ? targetFov : f; c.updateProjectionMatrix(); }
+    return c.fov;
+  }
+
   addShake(a) { this.shake = Math.min(1.2, this.shake + a); }
 
   render(dt, showViewModel) {
@@ -149,6 +224,32 @@ const mats = {
   red: M(0xff2a2a), black: new THREE.MeshBasicMaterial({ color: 0x000000 }), grey: M(0x777777),
   lime: M(0x5fe03a), white: M(0xfffbe8), pink: M(0xff7fbf),
 };
+const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+const cylGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 16);
+
+// Tiny stand-in for BufferGeometryUtils.mergeGeometries (indexed position/normal/uv only).
+function mergeGeometries(geos) {
+  let nv = 0, ni = 0;
+  for (const g of geos) { nv += g.attributes.position.count; ni += g.index.count; }
+  const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2);
+  const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+  let ov = 0, oi = 0;
+  for (const g of geos) {
+    pos.set(g.attributes.position.array, ov * 3);
+    nor.set(g.attributes.normal.array, ov * 3);
+    uv.set(g.attributes.uv.array, ov * 2);
+    const src = g.index.array;
+    for (let i = 0; i < src.length; i++) idx[oi + i] = src[i] + ov;
+    ov += g.attributes.position.count; oi += src.length;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('uv', new THREE.BufferAttribute(uv, 3 - 1));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  out.computeBoundingSphere();
+  return out;
+}
 const eggGeo = new THREE.SphereGeometry(0.22, 14, 10).scale(1, 1.3, 1);
 const eggMat = M(0xfffbe8);
 
@@ -195,9 +296,60 @@ export function makeWeaponModel(id) {
     const sight = mesh(new THREE.BoxGeometry(0.03, 0.06, 0.03), mats.red, 0, 0.14, -0.3);
     g.add(tube, b1, b2, egg, grip, sight);
     g.userData.muzzle = new THREE.Vector3(0, 0, -0.45);
+  } else if (id === 'sniper') {
+    // Long Boi 3000: absurdly long barrel, a scope with a googly eye in the lens
+    const barrel = mesh(new THREE.CylinderGeometry(0.025, 0.03, 1.1, 8), mats.steel, 0, 0, -0.45);
+    barrel.rotation.x = Math.PI / 2;
+    const body = mesh(new THREE.BoxGeometry(0.09, 0.12, 0.45), M(0x3a5f2a), 0, -0.02, 0.05);
+    const stock = mesh(new THREE.BoxGeometry(0.07, 0.15, 0.3), mats.wood, 0, -0.05, 0.38);
+    const grip = mesh(new THREE.BoxGeometry(0.06, 0.15, 0.07), mats.wood, 0, -0.13, 0.12);
+    grip.rotation.x = 0.3;
+    const scope = mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.34, 12), mats.black, 0, 0.1, -0.02);
+    scope.rotation.x = Math.PI / 2;
+    const lens = mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.02, 14), mats.white, 0, 0.1, -0.2);
+    lens.rotation.x = Math.PI / 2;
+    const pupil = mesh(new THREE.SphereGeometry(0.022, 8, 6), mats.black, 0.01, 0.09, -0.212);
+    const tip = mesh(new THREE.CylinderGeometry(0.04, 0.03, 0.08, 8), mats.red, 0, 0, -1.02);
+    tip.rotation.x = Math.PI / 2;
+    g.add(barrel, body, stock, grip, scope, lens, pupil, tip);
+    g.userData.muzzle = new THREE.Vector3(0, 0, -1.05);
   }
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   return g;
+}
+
+// Weapon pedestals: a little podium with the weapon spinning above it.
+const pedBaseGeo = new THREE.CylinderGeometry(0.45, 0.55, 0.5, 16);
+const pedBaseMat = new THREE.MeshLambertMaterial({ color: 0xffe03b });
+const pedRingGeo = new THREE.TorusGeometry(0.5, 0.04, 6, 24);
+const pedRingMat = new THREE.MeshBasicMaterial({ color: 0xff3bf0 });
+export class Pedestals {
+  constructor(scene) { this.scene = scene; this.items = []; this.t = 0; }
+  build(list) {
+    for (const it of this.items) this.scene.remove(it.root);
+    this.items = list.map((pd) => {
+      const root = new THREE.Group();
+      root.position.set(pd.p[0], pd.p[1], pd.p[2]);
+      const base = new THREE.Mesh(pedBaseGeo, pedBaseMat);
+      base.position.y = 0.25; base.castShadow = true;
+      const ring = new THREE.Mesh(pedRingGeo, pedRingMat);
+      ring.rotation.x = Math.PI / 2; ring.position.y = 0.52;
+      const w = makeWeaponModel(pd.w);
+      w.scale.setScalar(1.4);
+      w.position.y = 1.15;
+      root.add(base, ring, w);
+      this.scene.add(root);
+      return { root, w, ring, pd };
+    });
+  }
+  setState(arr) { this.items.forEach((it, i) => { it.w.visible = !!arr[i]; it.ring.visible = !!arr[i]; }); }
+  update(dt) {
+    this.t += dt;
+    for (const it of this.items) {
+      it.w.rotation.y = this.t * 1.5;
+      it.w.position.y = 1.15 + Math.sin(this.t * 2.5) * 0.08;
+    }
+  }
 }
 
 // First-person hands-free weapon view with kick / swing / swap / bob animation.
@@ -207,7 +359,7 @@ class ViewModel {
     this.holder = new THREE.Group();
     this.root.add(this.holder);
     this.models = {};
-    for (const id of ['chicken', 'egg']) {
+    for (const id of ['chicken', 'egg', 'sniper']) {
       const m = makeWeaponModel(id);
       m.visible = false;
       this.holder.add(m);
@@ -226,7 +378,7 @@ class ViewModel {
     for (const [k, m] of Object.entries(this.models)) m.visible = k === id;
   }
   fire(id) {
-    this.kick = id === 'chicken' ? 1 : 0.7;
+    this.kick = id === 'chicken' ? 1 : id === 'sniper' ? 1.3 : 0.7;
     if (id === 'egg') this.eggReload = 0;
   }
   melee() { this.swing = 0; }
@@ -264,6 +416,19 @@ const mouthGeo = new THREE.TorusGeometry(0.11, 0.025, 6, 12, Math.PI);
 const mouthMat = new THREE.MeshBasicMaterial({ color: 0x220000 });
 const limbGeo = new THREE.CapsuleGeometry(0.09, 0.4, 4, 8);
 const _q = new THREE.Quaternion(), _e = new THREE.Euler();
+const _up = new THREE.Vector3(0, 1, 0), _d = new THREE.Vector3();
+const laserGeo = new THREE.CylinderGeometry(0.012, 0.012, 1, 4, 1, true);
+const laserMat = new THREE.MeshBasicMaterial({ color: 0xff2020, transparent: true, opacity: 0.55, depthWrite: false });
+const glintMat = new THREE.SpriteMaterial({ map: makeGlintTexture(), color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+function makeGlintTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.25, 'rgba(255,240,200,0.8)'); r.addColorStop(1, 'rgba(255,200,120,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+  g.fillStyle = 'rgba(255,255,255,0.9)'; g.fillRect(30, 0, 4, 64); g.fillRect(0, 30, 64, 4);
+  return new THREE.CanvasTexture(c);
+}
 
 class Avatar {
   constructor(info, isLocal) {
@@ -351,6 +516,24 @@ class Avatar {
   }
   swing() { this.swingT = 0; }
   kick() { this.kickT = 1; }
+
+  // Scoped snipers show a red laser + a lens glint, so everyone knows who to fear.
+  setLaser(on, from, dir, length) {
+    if (!on) { if (this.laser) this.laser.visible = this.glint.visible = false; return; }
+    if (!this.laser) {
+      this.laser = new THREE.Mesh(laserGeo, laserMat);
+      this.glint = new THREE.Sprite(glintMat);
+      this.glint.scale.setScalar(0.7);
+      this.laser.frustumCulled = false;
+      this.root.parent.add(this.laser, this.glint);
+    }
+    this.laser.visible = this.glint.visible = true;
+    this.laser.position.set(from.x + dir.x * length / 2, from.y + dir.y * length / 2, from.z + dir.z * length / 2);
+    this.laser.scale.set(1, length, 1);
+    this.laser.quaternion.setFromUnitVectors(_up, _d.set(dir.x, dir.y, dir.z));
+    this.glint.position.set(from.x + dir.x * 0.6, from.y + dir.y * 0.6, from.z + dir.z * 0.6);
+    this.glint.material.rotation += 0.05;
+  }
 
   setName(name, color) {
     this.root.remove(this.tag);
@@ -457,6 +640,7 @@ class Avatar {
   }
 
   dispose() {
+    if (this.laser) this.laser.parent?.remove(this.laser, this.glint);
     this.mat.dispose();
     this.tag.material.map.dispose();
     this.tag.material.dispose();

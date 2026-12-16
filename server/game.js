@@ -1,11 +1,11 @@
 // The authoritative game: owns players, runs the fixed-tick simulation,
 // resolves damage/deaths, and broadcasts snapshots + events.
 import { TICK_RATE, SNAPSHOT_RATE, HISTORY_MS, MAX_PLAYERS, PLAYER } from '../shared/constants.js';
-import { C2S, S2C, EV, PF, encode, sanitizeName, r4, PROTOCOL_VERSION } from '../shared/protocol.js';
+import { C2S, S2C, EV, PF, BTN, encode, sanitizeName, r4, PROTOCOL_VERSION } from '../shared/protocol.js';
 import { MAPS, DEFAULT_MAP } from '../shared/maps.js';
 import { makeController, makePlayerCollider, newMoveState, stepMove } from '../shared/movement.js';
 import { simulateInput } from '../shared/sim.js';
-import { WEAPONS, MAX_HP, RESPAWN_TICKS, initWeaponState } from '../shared/weapons-config.js';
+import { WEAPONS, MAX_HP, RESPAWN_TICKS, START_SLOTS, initWeaponState } from '../shared/weapons-config.js';
 import { WeaponSystem } from './weapons.js';
 import { createWorld } from './physics.js';
 
@@ -30,7 +30,10 @@ export class Game {
     this.loadMap(DEFAULT_MAP);
   }
 
-  now() { return Date.now() - this.startMs; }   // server clock in ms, shared with clients
+  // Server clock in ms, shared with clients. It's *simulation* time (tick-based), not wall time,
+  // so snapshot/history timestamps are perfectly evenly spaced even when the OS wakes the
+  // tick loop in bursts (Windows timers are ~15.6 ms coarse). Remote players move smoother.
+  now() { return this.tick * 1000 / TICK_RATE; }
 
   loadMap(id) {
     this.mapId = id;
@@ -39,10 +42,49 @@ export class Game {
     this.world = createWorld(this.R, this.map);
     this.cc = makeController(this.world);
     this.weapons.reset();
+    this.killY = this.map.killY ?? PLAYER.killY;
+    this.peds = this.map.pedestals.map(() => ({ ready: true, at: 0 }));
     for (const p of this.players.values()) {
       p.col = makePlayerCollider(this.R, this.world, [p.st.x, p.st.y, p.st.z]);
       this.respawn(p);
     }
+  }
+
+  // Host picked a new map: fresh round for everyone.
+  setMap(id) {
+    if (!MAPS[id]) return;
+    this.loadMap(id);
+    for (const p of this.players.values()) {
+      p.kills = p.deaths = p.points = 0;
+      for (const k in p.stats) p.stats[k] = 0;
+      p.queue = [];       // inputs made in the old map make no sense here
+    }
+    this.events = [];
+    this.broadcast(S2C.MAP, { map: id, peds: this.pedState() });
+    this.scoresDirty = true;
+    console.log(`[map] switched to ${this.map.name}`);
+  }
+
+  pedState() { return this.peds.map((s) => (s.ready ? 1 : 0)); }
+
+  // E near a loaded pedestal: swap the weapon in your hands for it.
+  tryPickup(p) {
+    if (p.dead || p.st.flags & PF.RAGDOLL) return;
+    const st = p.st;
+    let best = -1, bestD = 1.8;
+    this.map.pedestals.forEach((pd, i) => {
+      if (!this.peds[i].ready) return;
+      const d = Math.hypot(st.x - pd.p[0], (st.y - PLAYER.halfHeight) - (pd.p[1] + 0.6), st.z - pd.p[2]);
+      if (d < bestD) { bestD = d; best = i; }
+    });
+    if (best < 0) return;
+    const pd = this.map.pedestals[best];
+    if (st.slots.includes(pd.w)) { st.slot = st.slots.indexOf(pd.w); return; }  // already have one
+    st.slots[st.slot] = pd.w;
+    st.cd = Math.max(st.cd, 20);
+    this.peds[best] = { ready: false, at: this.tick + Math.round((pd.respawn || 25) * TICK_RATE) };
+    this.event({ k: EV.PICKUP, id: p.id, w: pd.w, i: best });
+    this.broadcast(S2C.PEDS, { peds: this.pedState() });
   }
 
   // ---------- connections ----------
@@ -78,6 +120,12 @@ export class Game {
       }
       case C2S.PING:
         this.send(p, S2C.PONG, { c: msg.c, s: this.now() });
+        break;
+      case C2S.SET_MAP:
+        if (p.id === this.hostId && typeof msg.map === 'string' && MAPS[msg.map] && this.tick - (this.lastMapSwitch ?? -1e9) > TICK_RATE) {
+          this.lastMapSwitch = this.tick;
+          this.setMap(msg.map);
+        }
         break;
       case C2S.CHAT: {
         const m = typeof msg.m === 'string' ? msg.m.replace(/[\u0000-\u001f]/g, '').slice(0, 140).trim() : '';
@@ -141,7 +189,8 @@ export class Game {
 
     this.send(p, S2C.WELCOME, {
       version: PROTOCOL_VERSION,
-      id, hostId: this.hostId, tick: this.tick, time: this.now(), map: this.mapId,
+      id, hostId: this.hostId, tick: this.tick, time: this.now(), map: this.mapId, peds: this.pedState(),
+      maps: Object.values(MAPS).map((m) => ({ id: m.id, name: m.name })),
       players: [...this.players.values()].map(info),
     });
     this.broadcast(S2C.JOIN, { p: info(p) }, p.id);
@@ -166,6 +215,7 @@ export class Game {
     st.flags = 0;
     st.stun = 0;
     st.cd = 0; st.mcd = 0;
+    st.slots = START_SLOTS.slice(); st.slot = 0;   // pedestal loot doesn't survive death
     p.hp = MAX_HP;
     p.dead = false;
     p.lastHit = null;
@@ -207,10 +257,10 @@ export class Game {
     if (attacker === v) v.stats.selfDamage += dmg;
     if (attacker && attacker !== v) v.lastHit = { id: attacker.id, w, tick: this.tick };
     this.event({ k: EV.HIT, a: attacker ? attacker.id : 0, v: v.id, d: dmg, w, p: P3, back: opts.back ? 1 : 0, big: big ? 1 : 0 });
-    if (v.hp <= 0) this.kill(v, attacker, w, opts.how || (opts.back ? 'back' : attacker === v ? 'self' : 'normal'));
+    if (v.hp <= 0) this.kill(v, attacker, w, opts.how || (opts.back ? 'back' : attacker === v ? 'self' : 'normal'), opts.extra);
   }
 
-  kill(v, attacker, w, how) {
+  kill(v, attacker, w, how, extra) {
     v.dead = true;
     v.hp = 0;
     v.st.flags |= PF.DEAD;
@@ -225,7 +275,7 @@ export class Game {
     } else if (how === 'self' || how === 'void' || how === 'fall') {
       v.points = Math.max(0, v.points - 1);
     }
-    this.event({ k: EV.KILL, a: attacker ? attacker.id : 0, v: v.id, w, how, r: Math.random() });
+    this.event({ k: EV.KILL, a: attacker ? attacker.id : 0, v: v.id, w, how, r: Math.random(), ...extra });
     this.scoresDirty = true;
     console.log(`[x] ${v.name} died (${how}, ${w}${attacker && attacker !== v ? ` by ${attacker.name}` : ''})`);
   }
@@ -235,14 +285,19 @@ export class Game {
     this.tick++;
     const tm = this.now();
     for (const p of this.players.values()) {
-      const ctx = { cc: this.cc, col: p.col };
+      const ctx = { cc: this.cc, col: p.col, pads: this.map.pads, zones: this.map.zones };
       let n = 0;
-      // Process every queued input (each = one fixed step). Keeps latency minimal on LAN.
-      while (p.queue.length && n < MAX_INPUTS_PER_TICK) {
+      // Inputs arrive in bursts (network/timer jitter). Consume them at a steady pace so other
+      // players see you move smoothly, but speed up when a backlog builds so latency stays low.
+      const q = p.queue.length;
+      const budget = q > 8 ? MAX_INPUTS_PER_TICK : q > 5 ? 3 : q > 2 ? 2 : 1;
+      while (p.queue.length && n < budget) {
         const inp = p.queue.shift();
+        const pressedE = inp.b & BTN.INTERACT & ~p.st.lb;
         simulateInput(p.st, inp, ctx, (res) => this.weapons.onAction(p, inp, res));
         p.ackSeq = inp.seq;
         n++;
+        if (pressedE) this.tryPickup(p);
         if (p.st.impact > PLAYER.fallDamageSpeed) this.fallDamage(p);
       }
       if (n === 0) {
@@ -250,13 +305,13 @@ export class Game {
         if (++p.starve > STARVE_TICKS) { stepMove(p.st, { b: 0, yaw: p.st.yaw, pitch: p.st.pitch }, ctx); if (process.env.NHF_DEBUG) console.log('[debug] starve step', p.name); }
       } else p.starve = 0;
 
-      if (p.st.y < PLAYER.killY) {
+      if (p.st.y < this.killY) {
         if (!p.dead) {
           const lh = p.lastHit && this.tick - p.lastHit.tick < LAST_HIT_CREDIT_TICKS ? this.players.get(p.lastHit.id) : null;
           this.kill(p, lh || null, lh ? p.lastHit.w : 'void', 'void');
         }
         // park the body somewhere harmless until respawn
-        p.st.y = PLAYER.killY; p.st.vy = 0; p.st.vx = 0; p.st.vz = 0;
+        p.st.y = this.killY; p.st.vy = 0; p.st.vx = 0; p.st.vz = 0;
         p.col.setTranslation({ x: p.st.x, y: p.st.y, z: p.st.z });
       }
       if (p.dead && this.tick >= p.respawnTick) {
@@ -268,6 +323,12 @@ export class Game {
       while (p.history.length && p.history[0].tm < tm - HISTORY_MS) p.history.shift();
     }
     this.kickCorpses();
+    for (let i = 0; i < this.peds.length; i++) {
+      if (!this.peds[i].ready && this.tick >= this.peds[i].at) {
+        this.peds[i].ready = true;
+        this.broadcast(S2C.PEDS, { peds: this.pedState() });
+      }
+    }
     this.weapons.stepProjectiles();
     this.world.step();
 

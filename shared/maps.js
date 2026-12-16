@@ -2,7 +2,9 @@
 // (three.js meshes + prediction colliders) build the exact same world.
 //
 // box: { p:[x,y,z] centre, s:[w,h,d] full size, c: colour, r?:[rx,ry,rz] euler radians,
-//        solid?: default true, tag?: string (for gameplay later) }
+//        solid?: default true, tag?: string, shape?: 'cyl' (diameter = s[0], height = s[1]) }
+// tags: 'floor', 'net', 'bin', 'water' (non-solid swimmable volume), 'bounce' (pad, v = launch speed)
+// map.pedestals: [{ p:[x, topY, z], w: weaponId, respawn: seconds }]
 
 const B = (x, y, z, w, h, d, c, extra = {}) => ({ p: [x, y, z], s: [w, h, d], c, ...extra });
 
@@ -24,7 +26,7 @@ function gym() {
     boxes.push(B(-4, h / 2, -D / 2 + 4.5 - i * 1.1, 18, h, 1.1, i % 2 ? '#3a6fe0' : '#4b84ff'));
   }
   // ramp up to a balcony on the east side
-  boxes.push(B(12.5, 1.6, 6, 4, 0.4, 8.5, '#9b59ff', { r: [-0.4, 0, 0] }));
+  boxes.push(B(12.5, 1.6, 6, 4, 0.4, 8.5, '#9b59ff', { r: [0.4, 0, 0] }));  // high end meets the balcony
   boxes.push(B(12.5, 3.0, -2.5, 8, 0.4, 9, '#7b39df'));                   // balcony
   boxes.push(B(12.5, 1.4, -2.5, 0.6, 2.8, 0.6, '#555577'));               // balcony leg
   // chunky centre platform with a gap under it
@@ -54,10 +56,151 @@ function gym() {
       [-14, 1, -6, Math.PI / 2], [14, 1, 8, -Math.PI / 2], [0, 1, 9, Math.PI], [0, 1, -3, 0],
       [-12, 1, 9, Math.PI * 0.75], [12, 4, -5, -Math.PI / 2], [-6, 3, 4, 0], [10, 1, -9, -Math.PI * 0.25],
     ],
+    pedestals: [{ p: [12.5, 3.2, -5.5], w: 'sniper', respawn: 25 }],
   };
 }
 
-export const MAPS = { gym: gym() };
+// A big suburban backyard: sniper perches (attic roof, treehouse), a pool,
+// bounce pads, hedges to hide behind and an open cliff edge to the east.
+function backyard() {
+  const boxes = [];
+  const grass = '#6cc24a', fence = '#e8d2a8', wall = '#f4e3c3', roof = '#c0504d';
+  // ground (top y = 0) with a hole for the pool at x 18..30, z 10..24
+  boxes.push(B(-16, -1.5, 0, 68, 3, 80, grass, { tag: 'floor' }));
+  boxes.push(B(40, -1.5, 0, 20, 3, 80, grass, { tag: 'floor' }));
+  boxes.push(B(24, -1.5, -15, 12, 3, 50, grass, { tag: 'floor' }));
+  boxes.push(B(24, -1.5, 32, 12, 3, 16, grass, { tag: 'floor' }));
+  // cliff face colour on the open east edge (visual strip)
+  boxes.push(B(49.9, -6, 0, 0.2, 9, 80, '#8a6a4a', { solid: false }));
+  // pool: bottom, water, steps out on the east end, tiles around the rim
+  boxes.push(B(24, -2.75, 17, 12, 0.5, 14, '#bfe9ff'));
+  boxes.push(B(24, -1.35, 17, 12, 2.3, 14, '#3fa9ff', { solid: false, tag: 'water' }));
+  for (let i = 1; i <= 5; i++) {
+    const top = -2.5 + 0.45 * i;
+    boxes.push(B((24 + i + 30) / 2, (top - 2.5) / 2, 17, 6 - i, top + 2.5, 3, '#d8f3ff'));
+  }
+  boxes.push(B(24, 0.01, 9.4, 13.2, 0.02, 1.2, '#e9e4d8', { solid: false }));
+  boxes.push(B(24, 0.01, 24.6, 13.2, 0.02, 1.2, '#e9e4d8', { solid: false }));
+  boxes.push(B(17.4, 0.01, 17, 1.2, 0.02, 14, '#e9e4d8', { solid: false }));
+  boxes.push(B(30.6, 0.01, 17, 1.2, 0.02, 14, '#e9e4d8', { solid: false }));
+  // fences on three sides (east is a cliff. Don't go east.)
+  boxes.push(B(0, 1.25, -40.15, 100, 2.5, 0.3, fence));
+  boxes.push(B(0, 1.25, 40.15, 100, 2.5, 0.3, fence));
+  boxes.push(B(-50.15, 1.25, 0, 0.3, 2.5, 80, fence));
+
+  // ---- the house: x -12..4, z -6..6, flat roof terrace at y 4.4 ----
+  boxes.push(B(-4, 2, -6, 16, 4, 0.4, wall));                      // north
+  boxes.push(B(-8.5, 2, 6, 7, 4, 0.4, wall));                      // south, door gap x -5..-3
+  boxes.push(B(0.5, 2, 6, 7, 4, 0.4, wall));
+  boxes.push(B(-4, 3.5, 6, 2, 1, 0.4, wall));                      // lintel
+  boxes.push(B(-12, 2, -3.5, 0.4, 4, 5, wall));                    // west, door gap z -1..1
+  boxes.push(B(-12, 2, 3.5, 0.4, 4, 5, wall));
+  boxes.push(B(-12, 3.5, 0, 0.4, 1, 2, wall));
+  boxes.push(B(4, 2, 0, 0.4, 4, 12, wall));                        // east
+  boxes.push(B(-3.8, 4.2, 0, 16.4, 0.4, 12.4, '#b8a58a'));          // roof slab / terrace floor
+  boxes.push(B(-4, 0.01, 0, 15.4, 0.02, 11.4, '#a87b55', { solid: false }));  // wooden floor
+  // inside: couch, coffee table, fridge
+  boxes.push(B(-8, 0.4, -4.6, 4, 0.8, 1.2, '#e05a8a'));
+  boxes.push(B(-8, 1.0, -5.4, 4, 0.8, 0.4, '#e05a8a'));
+  boxes.push(B(-8, 0.25, -2.5, 2, 0.5, 1, '#7a4a22'));
+  boxes.push(B(2.8, 1.1, 4.8, 1.4, 2.2, 1, '#f2f2f2'));
+  // terrace parapets (gap on the east side where the ramp lands)
+  boxes.push(B(-3.8, 4.9, -6.05, 16.4, 1, 0.3, wall));
+  boxes.push(B(-3.8, 4.9, 6.05, 16.4, 1, 0.3, wall));
+  boxes.push(B(-11.85, 4.9, 0, 0.3, 1, 12.4, wall));
+  boxes.push(B(4.25, 4.9, 1.5, 0.3, 1, 9.4, wall));
+  // outside ramp along the east wall: z 9 (ground) up to z -3 (terrace height), then a landing
+  boxes.push(B(5.9, 2.04, 3, 3, 0.3, 12.78, '#9b59ff', { r: [Math.atan2(4.4, 12), 0, 0] }));
+  boxes.push(B(5.9, 4.2, -4.6, 3, 0.4, 3.2, '#7b39df'));
+  // attic on the terrace: crates to climb, sniper nest on top
+  boxes.push(B(-8, 5.9, -2, 4, 3, 4, roof));
+  boxes.push(B(-4.6, 4.9, -1, 1, 1, 1, '#c9772e'));
+  boxes.push(B(-5.5, 5.4, -1, 1, 2, 1, '#c9772e'));
+
+  // ---- treehouse in the north-west corner ----
+  boxes.push(B(-36, 3.5, -26, 1.6, 7, 1.6, '#7a4a22', { shape: 'cyl' }));
+  boxes.push(B(-36, 6.8, -26, 6, 0.4, 6, '#a0703a'));
+  boxes.push(B(-36, 10.6, -26, 8, 2.6, 8, '#3f9b3f', { solid: false, shape: 'cyl' }));
+  boxes.push(B(-38.9, 7.4, -26, 0.2, 0.8, 6, '#a0703a'));           // a railing on the back only
+  // ---- shed in the north-east ----
+  boxes.push(B(38, 1.5, -26, 8, 3, 6, '#8a5a3a'));
+  boxes.push(B(38, 3.15, -26, 8.6, 0.3, 6.6, roof));
+  boxes.push(B(33.5, 0.5, -23.5, 1, 1, 1, '#c9772e'));
+  boxes.push(B(33.5, 1, -24.6, 1, 2, 1, '#c9772e'));
+
+  // bounce pads: stand on them, go up
+  const pad = (x, z, v) => boxes.push(B(x, 0.15, z, 2.2, 0.3, 2.2, '#ff3bf0', { tag: 'bounce', v }));
+  pad(-31.8, -26, 19);   // next to the treehouse
+  pad(10, -16, 17);
+  pad(-22, 18, 15);
+  pad(40, 8, 15);
+
+  // hedges (cover from snipers)
+  const hedge = '#2f7d32';
+  boxes.push(B(-20, 0.8, -10, 10, 1.6, 1.2, hedge));
+  boxes.push(B(-28, 0.8, 8, 1.2, 1.6, 10, hedge));
+  boxes.push(B(10, 0.8, 18, 1.2, 1.6, 8, hedge));
+  boxes.push(B(14, 0.8, -28, 10, 1.6, 1.2, hedge));
+  boxes.push(B(-40, 0.8, 22, 8, 1.6, 1.2, hedge));
+  boxes.push(B(36, 0.8, -6, 1.2, 1.6, 9, hedge));
+  boxes.push(B(-8, 0.8, 26, 9, 1.6, 1.2, hedge));
+  // trees: trunk + chunky solid canopy
+  for (const [x, z] of [[-25, -32], [15, 32], [-42, 2], [42, 22], [26, -34], [-16, 32], [2, -30]]) {
+    boxes.push(B(x, 2, z, 1, 4, 1, '#7a4a22', { shape: 'cyl' }));
+    boxes.push(B(x, 5.2, z, 5, 2.6, 5, '#46a83f', { shape: 'cyl' }));
+  }
+  // the giant garden gnome. He has seen things.
+  boxes.push(B(20, 2, -10, 3.2, 4, 3.2, '#3b6fe0', { shape: 'cyl' }));
+  boxes.push(B(20, 4.9, -10, 2.4, 1.8, 2.4, '#ffd0a8', { shape: 'cyl' }));
+  boxes.push(B(20, 4.4, -8.7, 2, 1.6, 0.4, '#ffffff'));
+  boxes.push(B(20, 6.1, -10, 2.6, 0.6, 2.6, '#e02a2a', { shape: 'cyl' }));
+  boxes.push(B(20, 6.8, -10, 1.8, 0.8, 1.8, '#e02a2a', { shape: 'cyl' }));
+  boxes.push(B(20, 7.5, -10, 1.0, 0.8, 1.0, '#e02a2a', { shape: 'cyl' }));
+  boxes.push(B(20, 8.1, -10, 0.4, 0.6, 0.4, '#e02a2a', { shape: 'cyl' }));
+  // picnic table + BBQ
+  boxes.push(B(0, 0.8, 20, 4, 0.15, 1.6, '#a0703a'));
+  boxes.push(B(0, 0.45, 18.8, 4, 0.12, 0.5, '#a0703a'));
+  boxes.push(B(0, 0.45, 21.2, 4, 0.12, 0.5, '#a0703a'));
+  for (const x of [-1.7, 1.7]) boxes.push(B(x, 0.37, 20, 0.15, 0.74, 1.4, '#7a4a22'));
+  boxes.push(B(6, 0.5, 22, 1.2, 1, 0.8, '#333338'));
+  boxes.push(B(6, 1.1, 22, 1.2, 0.2, 0.8, '#555555'));
+  // crates
+  for (const [x, y, z] of [[30, 0.5, -6], [31.1, 0.5, -5.2], [30.5, 1.5, -5.6], [-30, 0.5, -16], [-14, 0.5, 14], [12, 0.5, 2], [44, 0.5, -34]]) {
+    boxes.push(B(x, y, z, 1, 1, 1, '#c9772e'));
+  }
+
+  const sp = (x, z, y = 0) => [x, y, z, Math.atan2(x, z)];   // facing the middle
+  return {
+    id: 'backyard',
+    name: 'Backyard Bonanza',
+    sky: '#bfe8ff',
+    fog: ['#bfe8ff', 70, 190],
+    viewDist: 230,
+    killY: -25,
+    boxes,
+    spawns: [
+      sp(-44, -34), sp(-44, 30), sp(-32, 0), sp(-20, -20), sp(-8, 14), sp(0, -20),
+      sp(12, 8), sp(20, -30), sp(38, -14), sp(42, 30), sp(30, 32), sp(-2, 0),
+    ],
+    pedestals: [
+      { p: [-8, 7.4, -2], w: 'sniper', respawn: 25 },
+      { p: [-36.5, 7.0, -27.5], w: 'sniper', respawn: 25 },
+    ],
+  };
+}
+
+// Derived gameplay data (pads, water) for the movement code.
+function finish(m) {
+  m.pads = m.boxes.filter((b) => b.tag === 'bounce').map((b) => ({ p: b.p, s: b.s, v: b.v }));
+  m.zones = m.boxes.filter((b) => b.tag === 'water').map((b) => ({
+    min: [b.p[0] - b.s[0] / 2, b.p[1] - b.s[1] / 2, b.p[2] - b.s[2] / 2],
+    max: [b.p[0] + b.s[0] / 2, b.p[1] + b.s[1] / 2, b.p[2] + b.s[2] / 2],
+  }));
+  m.pedestals = m.pedestals || [];
+  return m;
+}
+
+export const MAPS = { gym: finish(gym()), backyard: finish(backyard()) };
 export const DEFAULT_MAP = 'gym';
 
 export function eulerToQuat([x, y, z]) {
