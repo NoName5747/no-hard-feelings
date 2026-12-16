@@ -261,6 +261,25 @@ function labelSprite(text, fg, onTop = false) {
 }
 export const makeUnderdogLabel = () => labelSprite('UNDERDOG', '#ffb02e');
 export const makeNemesisLabel = () => labelSprite('☠ NEMESIS ☠', '#ff3b3b', true);
+export const makeJugLabel = () => labelSprite('JUGGERNAUT', '#ff3b3b', true);
+export const makeKingLabel = () => labelSprite('👑 KING', '#ffd21f', true);
+
+// Hot Potato: a cartoon bomb with a sparking fuse, worn on top of the head
+export function makeBomb() {
+  const g = new THREE.Group();
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.26, 16, 12), new THREE.MeshLambertMaterial({ color: 0x1a1a1a }));
+  ball.position.y = 0.26;
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.08, 10), new THREE.MeshLambertMaterial({ color: 0x777777 }));
+  cap.position.y = 0.53;
+  const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.18, 6), new THREE.MeshLambertMaterial({ color: 0xc8955a }));
+  fuse.position.set(0.04, 0.63, 0); fuse.rotation.z = -0.4;
+  const spark = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd21f }));
+  spark.position.set(0.08, 0.72, 0);
+  g.add(ball, cap, fuse, spark);
+  g.userData.spark = spark;
+  g.userData.h = 0.75;
+  return g;
+}
 
 // ---------- emote props ----------
 export function makeHorn() {

@@ -30,7 +30,7 @@ export class Hud {
 
   setDebug(lines) { if (this.showDebug) this.debugEl.textContent = lines.join('\n'); }
 
-  showBoard(show, players, hostId, myId, scores, looks) {
+  showBoard(show, players, hostId, myId, scores, looks, mode = 'ffa', outIds = []) {
     this.board.classList.toggle('hidden', !show);
     if (!show) return;
     const list = [...players.values()].map((p) => ({ p, s: scores.get(p.id) || [p.id, 0, 0, 0, 0, 0] }));
@@ -38,14 +38,22 @@ export class Hud {
     const rows = list.map(({ p, s }) => {
       const lk = looks?.get(p.id);
       let tags = p.id === hostId ? ' 👑' : '';
+      if (outIds.includes(p.id)) tags += ' <small style="color:#999">OUT</small>';
       if (lk?.underdog) tags += ' <small style="color:#ffb02e">UNDERDOG</small>';
       if (lk?.nemesisOfMe) tags += ' <small style="color:#ff3b3b">☠ YOUR NEMESIS</small>';
       const alias = lk?.alias ? ` <small style="opacity:.75">aka "${esc(lk.alias)}"</small>` : '';
       return `<tr class="${p.id === myId ? 'me' : ''}"><td><span class="dot" style="background:${p.color};display:inline-block"></span></td>` +
         `<td>${esc(p.name)}${alias}${tags}</td><td>${s[3]}</td><td>${s[1]}</td><td>${s[2]}</td><td>${s[4] ?? 0}</td><td>${s[5] ?? 0}</td></tr>`;
     });
-    this.board.innerHTML = `<h3>Victims online (${players.size})</h3><table><tr><th></th><th>NAME</th><th>POINTS</th><th>KILLS</th><th>DEATHS</th><th>🎩 HATS</th><th>HUMILIATIONS</th></tr>${rows.join('')}</table>` +
-      `<div style="font-size:13px;opacity:.7;margin-top:6px">Points: kills, dunks and KICK ME kicks. Killing your nemesis counts double. Kill someone to steal their hats.</div>`;
+    const label = { potato: 'LIVES', kott: 'THRONE' }[mode] || 'POINTS';
+    const foot = {
+      ffa: 'Points: kills, dunks and KICK ME kicks. Killing your nemesis counts double. Kill someone to steal their hats.',
+      potato: 'Hot Potato: the bomb costs its holder a life when it goes off. Hit someone to pass it on. Last one standing wins.',
+      kott: 'King of the Toilet: a point for every second you sit on the golden toilet alone.',
+      jug: 'Juggernaut: 3 points for killing the Juggernaut (and you become it). The Juggernaut gets 1 point per kill.',
+    }[mode] || '';
+    this.board.innerHTML = `<h3>Victims online (${players.size})</h3><table><tr><th></th><th>NAME</th><th>${label}</th><th>KILLS</th><th>DEATHS</th><th>🎩 HATS</th><th>HUMILIATIONS</th></tr>${rows.join('')}</table>` +
+      `<div style="font-size:13px;opacity:.7;margin-top:6px">${foot}</div>`;
   }
 
   showGameHud(on) {
@@ -54,9 +62,11 @@ export class Hud {
     $('minimap').classList.toggle('hidden', !on);
   }
 
-  setHealth(hp) {
-    this.hpFill.style.width = `${Math.max(0, hp)}%`;
-    this.hpFill.classList.toggle('low', hp <= 30);
+  setHealth(hp, max = 100) {
+    const pct = Math.max(0, hp) / max * 100;
+    this.hpFill.style.width = `${pct}%`;
+    this.hpFill.classList.toggle('low', pct <= 30);
+    this.hpEl.classList.toggle('jug', max > 100);
   }
 
   // slots: [{id, name, on, cd (0..1 remaining)}]
@@ -133,6 +143,24 @@ export class Hud {
   lavaGlow(on) { $('lavaGlow').classList.toggle('hidden', !on); }
 
   banner(text, sub = '', ms = 1300) {
+    const now = performance.now();
+    if (this.bannerUntil && now < this.bannerUntil - 300 && (this.bannerQ ||= []).length < 3) {
+      // another banner is still up: show this one right after it
+      this.bannerQ.push([text, sub, ms]);
+      clearTimeout(this.bqTimer);
+      this.bqTimer = setTimeout(() => this.nextBanner(), this.bannerUntil - now);
+      return;
+    }
+    this.showBanner(text, sub, ms);
+  }
+  nextBanner() {
+    const b = this.bannerQ?.shift();
+    if (!b) return;
+    this.showBanner(...b);
+    if (this.bannerQ.length) this.bqTimer = setTimeout(() => this.nextBanner(), b[2]);
+  }
+  showBanner(text, sub, ms) {
+    this.bannerUntil = performance.now() + ms;
     this.bannerEl.innerHTML = `${esc(text)}${sub ? `<small>${sub}</small>` : ''}`;
     this.bannerEl.classList.add('on');
     clearTimeout(this.bnTimer);
@@ -169,13 +197,13 @@ export class Hud {
   }
 
   // Bucket / plunger over your face. kind: 'bucket' | 'plunger' | null
-  blind(kind, left) {
+  blind(kind, key = 'E') {
     const el = $('blind');
     if (kind !== this.blindKind) {
       this.blindKind = kind;
       el.className = kind ? kind + (kind === 'plunger' ? (Math.random() < 0.5 ? ' left' : ' right') : '') : '';
     }
-    if (kind) el.querySelector('.mash').textContent = `MASH E TO GET THE ${kind.toUpperCase()} OFF!`;
+    if (kind) el.querySelector('.mash').textContent = `MASH ${key} TO GET THE ${kind.toUpperCase()} OFF!`;
   }
   kickMeNote(on) { $('signNote').style.display = on ? 'block' : 'none'; }
 

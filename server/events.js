@@ -51,6 +51,7 @@ export class MatchEvents {
   force(id, now = false) {
     if (!EVENTS[id]) return;
     if (this.cur) this.stop();
+    this.forced = true;
     this.warned = { id, start: this.g.tick + (now ? 1 : WARN) };
     this.g.broadcast(S2C.MATCHEV, this.state());
   }
@@ -67,6 +68,7 @@ export class MatchEvents {
 
   stop() {
     this.cur = null;
+    this.forced = false;
     setMods(null);
     const gap = GAP_MIN + Math.floor(Math.random() * (GAP_MAX - GAP_MIN));
     const forced = process.env.NHF_EVENT_EVERY;
@@ -86,8 +88,9 @@ export class MatchEvents {
 
   step() {
     const g = this.g, tick = g.tick;
-    if (!g.players.size) {
-      // nobody here: don't run events into an empty room
+    if (!g.players.size || !(g.match?.eventsOn() || this.forced)) {
+      // nobody here, warm-up, or the host switched events off
+      if (this.warned && !this.cur) g.broadcast(S2C.MATCHEV, { e: null, ph: 'off', at: g.now(), dur: 0 });
       if (this.cur) this.stop();
       this.warned = null;
       this.nextAt = Math.max(this.nextAt, tick + FIRST_AFTER);

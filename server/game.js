@@ -10,6 +10,7 @@ import { WeaponSystem } from './weapons.js';
 import { Bullying } from './bullying.js';
 import { Hazards } from './hazards.js';
 import { MatchEvents } from './events.js';
+import { Match } from './match.js';
 import { createWorld } from './physics.js';
 
 const PALETTE = ['#ff3b3b', '#3bff6f', '#3b8bff', '#ffe03b', '#ff3bf0', '#3bf7ff', '#ff9a3b', '#a03bff', '#b6ff3b', '#ff6f9f'];
@@ -39,6 +40,7 @@ export class Game {
     this.hazards = new Hazards(this);
     this.matchEv = new MatchEvents(this);
     this.loadMap(DEFAULT_MAP);
+    this.match = new Match(this);
   }
 
   // Server clock in ms, shared with clients. It's *simulation* time (tick-based), not wall time,
@@ -93,7 +95,7 @@ export class Game {
   shove(v, attacker, w, k) {
     if (v.dead && v.carriedBy) return;
     if (v.dead) { v.st.vx += k.x; v.st.vz += k.z; return; }
-    const m = this.bully.knockMul(attacker);   // the underdog pushes harder
+    const m = this.bully.knockMul(attacker) * (this.match ? this.match.knockMul(v) : 1);   // underdog pushes harder, the Juggernaut barely moves
     if (m !== 1) k = { x: k.x * m, y: k.y, z: k.z * m };
     v.st.vx += k.x; v.st.vz += k.z;
     // cap the sideways speed so holding the trigger doesn't reach light speed
@@ -139,7 +141,7 @@ export class Game {
 
   // E on a mystery crate: random weapon, or a nasty surprise.
   tryCrate(p) {
-    if (p.dead) return false;
+    if (p.dead || !this.match.canPickUp(p)) return false;
     const st = p.st;
     for (let i = 0; i < this.crates.length; i++) {
       if (!this.crates[i].ready) continue;
@@ -173,10 +175,11 @@ export class Game {
       }
       const m = this.map.medkits[i];
       for (const p of this.players.values()) {
-        if (p.dead || p.hp >= MAX_HP) continue;
+        const max = this.match.maxHp(p);
+        if (p.dead || p.hp >= max) continue;
         const feet = p.st.y - PLAYER.halfHeight - PLAYER.radius;
         if (Math.hypot(p.st.x - m.p[0], p.st.z - m.p[2]) > MEDKIT_RADIUS || Math.abs(feet - m.p[1]) > 1.2) continue;
-        const a = Math.min(MEDKIT_HEAL, MAX_HP - p.hp);
+        const a = Math.min(MEDKIT_HEAL, max - p.hp);
         p.hp += a;
         k.ready = false; k.at = this.tick + MEDKIT_RESPAWN_TICKS;
         this.event({ k: EV.HEAL, id: p.id, i, a });
@@ -191,7 +194,7 @@ export class Game {
 
   // E near a loaded pedestal: swap the weapon in your hands for it.
   tryPickup(p) {
-    if (p.dead || p.st.flags & PF.RAGDOLL) return;
+    if (p.dead || p.st.flags & PF.RAGDOLL || !this.match.canPickUp(p)) return;
     const st = p.st;
     let best = -1, bestD = 1.8;
     this.map.pedestals.forEach((pd, i) => {
@@ -244,10 +247,16 @@ export class Game {
         this.send(p, S2C.PONG, { c: msg.c, s: this.now() });
         break;
       case C2S.SET_MAP:
-        if (p.id === this.hostId && typeof msg.map === 'string' && MAPS[msg.map] && this.tick - (this.lastMapSwitch ?? -1e9) > TICK_RATE) {
-          this.lastMapSwitch = this.tick;
-          this.setMap(msg.map);
-        }
+      case C2S.LOBBY:
+        if (this.tick - (this.lastLobbyMsg ?? -1e9) < 6) break;   // no spamming map reloads
+        this.lastLobbyMsg = this.tick;
+        this.match.setSettings(p, msg);
+        break;
+      case C2S.START:
+        this.match.start(p);
+        break;
+      case C2S.ABORT:
+        this.match.abort(p);
         break;
       case C2S.RENAME:
         if (typeof msg.n === 'string') this.bully.setRenameText(p, msg.n);
@@ -266,6 +275,7 @@ export class Game {
     if (p.carrying) this.bully.drop(p, false);
     this.players.delete(p.id);
     this.bully.onLeave(p);
+    this.match.onLeave(p);
     if (p.col) this.world.removeCollider(p.col, false);
     this.broadcast(S2C.LEAVE, { id: p.id });
     if (this.hostId === p.id) {
@@ -318,11 +328,12 @@ export class Game {
     this.send(p, S2C.WELCOME, {
       version: PROTOCOL_VERSION,
       id, hostId: this.hostId, tick: this.tick, time: this.now(), map: this.mapId, peds: this.pedState(), kits: this.kitState(), crates: this.crateState(), haz: this.hazState(), looks: this.bully.looks(),
-      world: this.hazards.state(), mev: this.matchEv.state(),
+      world: this.hazards.state(), mev: this.matchEv.state(), match: this.match.state_(),
       maps: Object.values(MAPS).map((m) => ({ id: m.id, name: m.name })),
       players: [...this.players.values()].map(info),
     });
     this.broadcast(S2C.JOIN, { p: info(p) }, p.id);
+    this.match.onJoin(p);
     this.scoresDirty = true;
     console.log(`[+] ${p.name} joined (${this.players.size} online)`);
   }
@@ -352,7 +363,9 @@ export class Game {
     p.history = [];
     p.teleported = true; // tells the client to snap instead of smoothing
     p.trapped = 0;
+    p.parked = false;
     this.bully.onRespawn(p);
+    this.match?.onRespawn(p);
   }
 
   // ---------- combat ----------
@@ -361,8 +374,10 @@ export class Game {
     const st = v.st;
     let big = false;
     if (v.dead && v.carriedBy) return;   // being carried: you're a sack, not a target
+    if (v.out) return;                    // out of the match: a ghost
+    amount = this.match.filterDamage(v, attacker, amount);
     if (opts.knock) {
-      const m = this.bully.knockMul(attacker);   // the underdog hits harder
+      const m = this.bully.knockMul(attacker) * this.match.knockMul(v);   // the underdog hits harder, the Juggernaut is heavy
       const k = m === 1 ? opts.knock : { x: opts.knock.x * m, y: opts.knock.y, z: opts.knock.z * m };
       st.vx += k.x; st.vz += k.z;
       if (k.y > 0) st.vy = Math.max(st.vy, 0) + k.y;
@@ -394,15 +409,13 @@ export class Game {
     v.st.flags |= PF.DEAD;
     v.respawnTick = this.tick + RESPAWN_TICKS;
     v.deaths++;
-    if (how === 'void') v.stats.voidDeaths++;
+    if (how === 'void' || how === 'trap') v.stats.voidDeaths++;
     if (how === 'fall') v.stats.fallDeaths++;
     if (attacker && attacker !== v) {
       attacker.kills++;
-      attacker.points++;
       if (how === 'back') attacker.stats.backstabs++;
-    } else if (how === 'self' || how === 'void' || how === 'fall') {
-      v.points = Math.max(0, v.points - 1);
     }
+    this.match.onKill(v, attacker, how);
     this.event({ k: EV.KILL, a: attacker ? attacker.id : 0, v: v.id, w, how, r: Math.random(), ...extra });
     this.bully.onKill(v, attacker);
     this.scoresDirty = true;
@@ -449,13 +462,22 @@ export class Game {
         p.col.setTranslation({ x: p.st.x, y: p.st.y, z: p.st.z });
       }
       if (p.dead && this.tick >= p.respawnTick) {
-        this.respawn(p);
-        this.event({ k: EV.SPAWN, id: p.id });
+        if (this.match.mayRespawn(p)) {
+          this.respawn(p);
+          this.event({ k: EV.SPAWN, id: p.id });
+        } else if (!p.parked) {
+          // out of the match (Hot Potato): tidy the body away while they spectate
+          p.parked = true;
+          if (p.carriedBy) { const c = this.players.get(p.carriedBy); if (c) this.bully.drop(c, false); }
+          p.st.x = 0; p.st.z = 0; p.st.y = this.killY; p.st.vx = p.st.vy = p.st.vz = 0;
+          p.col.setTranslation({ x: 0, y: this.killY, z: 0 });
+        }
       }
 
       p.history.push({ tm, x: p.st.x, y: p.st.y, z: p.st.z, yaw: p.st.yaw, flags: p.st.flags });
       while (p.history.length && p.history[0].tm < tm - HISTORY_MS) p.history.shift();
     }
+    this.match.step();
     this.matchEv.step();
     this.hazards.step();
     this.bully.step();

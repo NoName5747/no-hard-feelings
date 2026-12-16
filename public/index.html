@@ -30,12 +30,56 @@
   #status { margin-top: 10px; min-height: 1.2em; color: #c00; font-weight: bold; }
   #clickToPlay h2 { font-size: 42px; color: #ffe03b; text-shadow: 3px 3px 0 #000; margin: 0; }
   #clickToPlay p { opacity: .9; text-align: center; line-height: 1.6; }
-  #mapPanel { position: fixed; left: 16px; bottom: 16px; background: rgba(0,0,0,.55); padding: 12px 18px; border-radius: 14px; text-align: center; }
-  #mapPanel .now { font-size: 18px; margin-bottom: 8px; }
-  #mapPanel button { font: inherit; font-size: 18px; font-weight: bold; margin: 4px; padding: 6px 14px; background: #ffe03b; border: 3px solid #222; border-radius: 10px; cursor: pointer; box-shadow: 3px 3px 0 #222; }
-  #mapPanel button.on { background: #3bff6f; }
-  #mapPanel button:disabled { opacity: .5; cursor: default; }
-  #mapPanel .hint { font-size: 14px; opacity: .75; margin-top: 6px; }
+  button.small { font: inherit; font-size: 16px; font-weight: bold; padding: 5px 12px; background: #ffe03b; color: #222; border: 3px solid #222; border-radius: 10px; cursor: pointer; box-shadow: 3px 3px 0 #222; }
+  #lobbyPanel { position: fixed; left: 16px; bottom: 16px; width: 380px; background: rgba(0,0,0,.7); padding: 12px 18px; border-radius: 14px; border: 3px solid #ffe03b; }
+  #lobbyPanel h3 { margin: 0 0 8px; color: #ffe03b; font-size: 22px; }
+  #lobbyPanel .row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+  #lobbyPanel .row label { width: 110px; font-weight: bold; }
+  #lobbyPanel select { flex: 1; font: inherit; font-size: 16px; padding: 3px 6px; border: 2px solid #222; border-radius: 8px; }
+  #lobbyPanel input[type=checkbox] { width: 22px; height: 22px; }
+  #lobbyPanel .desc { font-size: 14px; opacity: .85; margin: 2px 0 6px 120px; }
+  #lobbyPanel .now { font-size: 17px; margin-bottom: 6px; }
+  #lobbyPanel .players { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+  #lobbyPanel .pl { border: 3px solid; border-radius: 12px; padding: 1px 8px; font-size: 14px; background: rgba(255,255,255,.08); }
+  #lobbyPanel .big { font-size: 22px; padding: 6px; }
+  #lobbyPanel .hint { font-size: 13px; opacity: .75; margin-top: 6px; text-align: center; }
+  #openSettings { position: fixed; right: 16px; bottom: 16px; font-size: 20px; }
+  #settings { z-index: 30; }
+  #settings .panel { background: #fff; color: #222; border: 5px solid #222; border-radius: 18px; box-shadow: 8px 8px 0 #222; padding: 18px 24px; width: min(900px, 94vw); max-height: 92vh; overflow: auto; }
+  #settings h2 { margin: 0 0 10px; }
+  #settings .cols { display: flex; gap: 28px; }
+  #settings .col { flex: 1; }
+  #settings label { display: block; font-weight: bold; margin: 10px 0; }
+  #settings input[type=range] { width: 100%; }
+  #settings .hint { font-size: 13px; opacity: .7; }
+  #settings table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  #settings td { padding: 2px 4px; }
+  #settings button.key { font: inherit; font-size: 14px; min-width: 110px; padding: 2px 8px; background: #eee; border: 2px solid #222; border-radius: 8px; cursor: pointer; }
+  #settings button.key.wait { background: #ffe03b; }
+  #settings .big { margin-top: 12px; }
+  #matchbar { position: absolute; left: 50%; top: 56px; transform: translateX(-50%); padding: 4px 16px; border-radius: 16px; background: rgba(0,0,0,.5); font-weight: bold; font-size: 18px; text-shadow: 2px 2px 0 #000; white-space: nowrap; }
+  #matchbar .bar { display: inline-block; width: 160px; height: 12px; border: 2px solid #fff; border-radius: 6px; vertical-align: middle; margin-left: 8px; overflow: hidden; }
+  #matchbar .bar i { display: block; height: 100%; background: #ff3b3b; }
+  #matchbar.hot { color: #ff7a00; animation: mevPulse .3s infinite alternate; }
+  #countdown { position: absolute; left: 0; right: 0; top: 22%; text-align: center; font-size: 160px; font-weight: 900; color: #ffe03b; text-shadow: 8px 8px 0 #000; }
+  #bombnote { position: absolute; left: 50%; bottom: 22%; transform: translateX(-50%); font-size: 30px; font-weight: 900; color: #ff3b3b; text-shadow: 3px 3px 0 #000; animation: mash .25s infinite alternate; white-space: nowrap; }
+  #spectate { position: absolute; left: 50%; bottom: 16%; transform: translateX(-50%); font-size: 26px; font-weight: bold; text-shadow: 2px 2px 0 #000; }
+  #awards { z-index: 25; background: rgba(20,0,40,.88); }
+  #awards h1 { font-size: 64px; }
+  #awards .why { font-size: 20px; opacity: .85; margin-bottom: 10px; }
+  #awards .podium { display: flex; align-items: flex-end; gap: 14px; margin: 10px 0 18px; }
+  #awards .step { width: 170px; text-align: center; }
+  #awards .who { width: 46px; height: 70px; border-radius: 23px; margin: 0 auto 4px; border: 3px solid #222; }
+  #awards .block { background: #ffe03b; color: #222; border: 4px solid #222; border-radius: 10px 10px 0 0; font-size: 40px; display: flex; align-items: center; justify-content: center; }
+  #awards .s1 .block { height: 120px; } #awards .s2 .block { height: 85px; background: #d8dde4; } #awards .s3 .block { height: 60px; background: #e0a060; }
+  #awards .nm { font-size: 18px; } #awards .pts { font-size: 14px; opacity: .8; margin-bottom: 4px; }
+  #awards .awardlist { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; max-width: 1000px; }
+  #awards .award { background: #fff; color: #222; border: 4px solid #222; border-radius: 14px; box-shadow: 5px 5px 0 #222; padding: 8px 14px; width: 230px; transform: rotate(-1.5deg); }
+  #awards .award:nth-child(2n) { transform: rotate(1.5deg); }
+  #awards .award .t { font-weight: 900; font-size: 18px; color: #c0168a; }
+  #awards .award .n { font-size: 20px; }
+  #awards .award .d { font-size: 13px; opacity: .8; }
+  #awards .back { margin-top: 16px; font-size: 16px; opacity: .8; }
   #scope { position: absolute; inset: 0; display: none;
     background: radial-gradient(circle at center, transparent 0, transparent 36vmin, #111 36.4vmin, #000 100%); }
   #scope::before, #scope::after { content: ''; position: absolute; background: #000; }
@@ -149,6 +193,10 @@
   <div id="killcam" class="hidden"><div class="k">● KILL-CAM ● SLOW-MO</div><p id="killcamBy"></p></div>
   <div id="banner"></div>
   <div id="mev" class="hidden"></div>
+  <div id="matchbar" class="hidden"></div>
+  <div id="countdown" class="hidden"></div>
+  <div id="bombnote" class="hidden"></div>
+  <div id="spectate" class="hidden"></div>
   <div id="lavaGlow" class="hidden"></div>
   <div id="debug" class="hidden"></div>
   <div id="scoreboard" class="hidden"></div>
@@ -172,14 +220,13 @@
 
 <div id="clickToPlay" class="overlay hidden">
   <h2>CLICK TO PLAY</h2>
-  <p>WASD move · Mouse look · Space jump · Shift sprint · C/Ctrl crouch<br>
-     Left click fire · Q swap weapon · F frying pan (hit them from behind!)<br>
-     Right click scope (sniper) · E pick up weapon / open ? crate · M bigger minimap · Walk over a medkit to heal<br>
-     <b>Bullying:</b> E behind someone = KICK ME sign · E on a body = pick it up, E near a bin/toilet = DUNK · R on a body = draw on their face<br>
-     Bucket on your head? Mash E · N = what your Rename Ray writes · 1-4 taunts<br>
-     T chat · Tab scores · V 3rd person · F3 debug · F7 graphics quality</p>
-  <div id="mapPanel" class="hidden"></div>
+  <p id="controlsText"></p>
+  <div id="lobbyPanel" class="hidden"></div>
+  <button id="openSettings" class="small">⚙ Settings &amp; keys</button>
 </div>
+
+<div id="settings" class="overlay hidden"></div>
+<div id="awards" class="overlay hidden"></div>
 
 <script type="module" src="/main.js"></script>
 </body>

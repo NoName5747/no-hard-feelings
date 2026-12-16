@@ -44,6 +44,12 @@ function partials(freqs, t, vol, decay, type = 'sine') {
 // Distance attenuation helper: vol 0..1 based on distance in metres.
 export function distVol(d) { return Math.max(0, Math.min(1, 1 - d / 40)); }
 
+export function getVolume() { return Number(localStorage.getItem('nhf.vol') ?? 0.6); }
+export function setVolume(v) {
+  localStorage.setItem('nhf.vol', String(v));
+  if (master) master.gain.value = v;
+}
+
 export const sfx = {
   // frying pan meets skull: inharmonic metal partials + a thunk
   bonk(vol = 1) {
@@ -477,6 +483,15 @@ export const sfx = {
     const n = noise(), ng = ctx.createGain();
     env(ng, t + 0.25, 0.002, 0.4 * vol, 0.06);
     n.connect(ng).connect(master); n.start(t + 0.25); n.stop(t + 0.35);
+  },
+  // Hot Potato fuse: tick (faster and higher near the end)
+  tick(vol = 1, urgent = false) {
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'square'; o.frequency.value = urgent ? 1500 : 1000;
+    env(g, t, 0.001, 0.12 * vol, 0.04);
+    o.connect(g).connect(master); o.start(t); o.stop(t + 0.06);
   },
   honk(vol = 1) {
     if (!ctx) return;

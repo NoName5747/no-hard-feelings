@@ -15,13 +15,16 @@ import { Effects } from './effects.js';
 import { RagdollSystem } from './ragdoll.js';
 import { esc } from './hud.js';
 import { Net } from './net.js';
-import { Input } from './input.js';
+import { Input, keyName } from './input.js';
+const K = (action) => esc(keyName(input.binds[action]));
 import { Renderer, Pedestals, Medkits, Crates } from './render.js';
 import { Minimap } from './minimap.js';
 import { MapHazards } from './hazards.js';
 import { MARK_NAMES } from './looks.js';
 import { Hud } from './hud.js';
-import { initAudio, sfx, distVol } from './audio.js';
+import { initAudio, sfx, distVol, getVolume, setVolume } from './audio.js';
+import { SettingsUI, LobbyUI, showAwards, savedFov, saveFov } from './ui.js';
+import { MODES, JUG } from '/shared/modes.js';
 
 const COLORS = ['#ff3b3b', '#3bff6f', '#3b8bff', '#ffe03b', '#ff3bf0', '#3bf7ff', '#ff9a3b', '#a03bff', '#b6ff3b', '#ff6f9f'];
 const DUMB_NAMES = ['Sir Bonks', 'Wet Sock', 'Lil Noodle', 'Gary', 'Big Toe', 'Crouton', 'Moist Pete', 'Doug Prime'];
@@ -39,6 +42,13 @@ const crates = new Crates(renderer.scene);
 const minimap = new Minimap($('minimap'));
 const hazards = new MapHazards(renderer.scene);
 const shotPings = new Map();   // id -> performance.now() of their last shot (red blip on the minimap)
+let baseFov = savedFov();
+const settingsUI = new SettingsUI({
+  input, getVolume, setVolume,
+  getFov: () => baseFov, setFov: (f) => { baseFov = f; saveFov(f); },
+  onClose: () => renderControls(),
+});
+const lobbyUI = new LobbyUI({ send: (t, b) => net.send(t, b), maps: () => game.maps });
 
 const game = {
   joined: false,
@@ -54,6 +64,7 @@ const game = {
   crates: [],           // mystery crate is-there flags
   looks: new Map(),     // id -> {hats, marks, alias, flags, nemesis, underdog, nemesisOfMe}
   mev: null,            // current match event {e, ph, at, dur, ropes}
+  match: null,          // lobby / match state from the server (see server/match.js)
   leader: 0,            // who the trapdoor is waiting for
 };
 
@@ -123,7 +134,7 @@ input.onLockChange = (locked) => {
 
 // ---------- keys ----------
 let chatOpen = false;
-input.keyHandlers.KeyT = () => {
+input.actionHandlers.chat = () => {
   if (!game.joined || chatOpen) return;
   chatOpen = true;
   input.typing = true;
@@ -135,7 +146,7 @@ input.keyHandlers.KeyT = () => {
   });
 };
 // N: choose what your Rename Ray writes on people (opens the chat box with /rename)
-input.keyHandlers.KeyN = () => {
+input.actionHandlers.rename = () => {
   if (!game.joined || chatOpen) return;
   chatOpen = true;
   input.typing = true;
@@ -156,9 +167,9 @@ function sendChat(m) {
   }
   net.send(C2S.CHAT, { m });
 }
-input.keyHandlers.KeyV = () => { renderer.thirdPerson = !renderer.thirdPerson; };
+input.actionHandlers.third = () => { renderer.thirdPerson = !renderer.thirdPerson; };
 input.keyHandlers.F3 = () => hud.toggleDebug();
-input.keyHandlers.KeyM = () => minimap.toggleSize();
+input.actionHandlers.minimap = () => minimap.toggleSize();
 input.keyHandlers.F7 = (e) => {
   e.preventDefault?.();
   const q = renderer.autoQuality ? 2 : (renderer.quality + 2) % 3;  // first press: leave auto, then cycle
@@ -166,8 +177,8 @@ input.keyHandlers.F7 = (e) => {
   hud.toast(`Graphics: ${renderer.qualityName()}`);
 };
 let boardOpen = false;
-input.keyHandlers.TabUp = (down) => { boardOpen = down && game.joined; refreshBoard(); };
-function refreshBoard() { hud.showBoard(boardOpen, game.players, game.hostId, game.myId, game.scores, game.looks); }
+input.actionHandlers.scores = (down) => { boardOpen = down && game.joined; refreshBoard(); };
+function refreshBoard() { hud.showBoard(boardOpen, game.players, game.hostId, game.myId, game.scores, game.looks, game.match?.st === 'playing' ? game.match.set.mode : 'ffa', game.match?.out || []); }
 
 // Hats, doodles, signs, buckets, aliases, nemesis + underdog for everyone.
 function applyLooks(rows) {
@@ -180,7 +191,7 @@ function applyLooks(rows) {
   }
   for (const [id, av] of renderer.avatars) applyLook(id, av);
   const lk = game.looks.get(game.myId);
-  hud.blind(lk && (lk.flags & LF.BUCKET) ? 'bucket' : lk && (lk.flags & LF.PLUNGER) ? 'plunger' : null);
+  hud.blind(lk && (lk.flags & LF.BUCKET) ? 'bucket' : lk && (lk.flags & LF.PLUNGER) ? 'plunger' : null, keyName(input.binds.interact).toUpperCase());
   hud.kickMeNote(!!(lk && lk.flags & LF.SIGN));
   refreshBoard();
 }
@@ -201,6 +212,7 @@ net.on(S2C.WELCOME, (m) => {
   updateMapPanel();
   for (const p of m.players) addPlayer(p);
   applyLooks(m.looks);
+  onMatch(m.match, true);
   $('menu').classList.add('hidden');
   $('clickToPlay').classList.remove('hidden');
   hud.showGameHud(true);
@@ -208,18 +220,19 @@ net.on(S2C.WELCOME, (m) => {
   hud.chat(null, null, `You joined. ${m.players.length - 1} other victim(s) here.`);
   window.addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = ''; }); // Ctrl+W crouch-walk safety net
 });
-net.on(S2C.JOIN, (m) => { addPlayer(m.p); hud.chat(null, null, `${m.p.name} has entered the arena. Be gentle.`); sfx.honk(0.5); });
+net.on(S2C.JOIN, (m) => { addPlayer(m.p); hud.chat(null, null, `${m.p.name} has entered the arena. Be gentle.`); sfx.honk(0.5); updateMapPanel(); });
 net.on(S2C.LEAVE, (m) => {
   const p = game.players.get(m.id);
   if (p) hud.chat(null, null, `${p.name} rage-quit (probably).`);
   game.players.delete(m.id);
   renderer.removeAvatar(m.id);
   refreshBoard();
+  updateMapPanel();
 });
 net.on(S2C.MAP, (m) => {
   setupMap(m.map, m.peds, m.kits, m.crates, m.world, m.mev);
   updateMapPanel();
-  hud.banner(MAPS[m.map].name.toUpperCase(), 'New map! Scores reset. Nobody is safe.');
+  hud.banner(MAPS[m.map].name.toUpperCase(), game.match?.st === 'lobby' ? 'Warm-up on the new map.' : 'Nobody is safe.');
   sfx.honk(0.6);
 });
 net.on(S2C.PEDS, (m) => { game.peds = m.peds; pedestals.setState(m.peds); });
@@ -228,6 +241,7 @@ net.on(S2C.CRATES, (m) => { game.crates = m.crates; crates.setState(m.crates); }
 net.on(S2C.HAZ, (m) => renderer.setPeels(m.h));
 net.on(S2C.WORLD, applyWorld);
 net.on(S2C.MATCHEV, (m) => onMatchEvent(m, false));
+net.on(S2C.MATCH, (m) => onMatch(m, false));
 net.on(S2C.LOOKS, (m) => applyLooks(m.l));
 net.on(S2C.HOST, (m) => {
   game.hostId = m.id;
@@ -282,33 +296,26 @@ function addPlayer(p) {
   if (!renderer.avatars.has(p.id)) applyLook(p.id, renderer.addAvatar(p, p.id === game.myId));
 }
 
-// Host-only map picker on the pause (click to play) screen. Everyone else sees what's on.
+// Lobby / match panel on the pause (click to play) screen: host picks mode, map, limit and starts.
 function updateMapPanel() {
-  const el = $('mapPanel');
-  const isHost = game.myId === game.hostId;
+  const el = $('lobbyPanel');
+  if (!game.match) { el.classList.add('hidden'); return; }
   el.classList.remove('hidden');
-  const cur = MAPS[game.mapId]?.name ?? game.mapId;
-  if (!isHost) { el.innerHTML = `<div class="now">Map: <b>${esc(cur)}</b></div><div class="hint">Only the host can change the map.</div>`; return; }
-  el.innerHTML = `<div class="now">You're the host. Pick a map:</div>` +
-    game.maps.map((mp) => `<button data-map="${esc(mp.id)}" class="${mp.id === game.mapId ? 'on' : ''}">${esc(mp.name)}</button>`).join('') +
-    `<div class="hint">Switching resets everyone's score.</div>`;
-  // two clicks to switch, so a frantic "click to play" doesn't nuke everyone's round
-  for (const b of el.querySelectorAll('button')) {
-    b.onclick = (e) => {
-      e.stopPropagation();
-      if (b.dataset.map === game.mapId) return;
-      if (b.dataset.armed) {
-        if (performance.now() - Number(b.dataset.armed) > 400) net.send(C2S.SET_MAP, { map: b.dataset.map });  // not a double-click
-        return;
-      }
-      b.dataset.armed = String(performance.now());
-      const label = b.textContent;
-      b.textContent = 'Sure? Click again';
-      setTimeout(() => { delete b.dataset.armed; b.textContent = label; }, 3000);
-    };
-  }
+  lobbyUI.render(game.match, game.players, game.hostId, game.myId, MAPS[game.mapId]?.name ?? game.mapId);
 }
-$('mapPanel').addEventListener('click', (e) => e.stopPropagation());
+
+// The controls cheat sheet on the pause screen follows your key binds.
+function renderControls() {
+  const k = (a) => `<b>${K(a)}</b>`;
+  $('controlsText').innerHTML =
+    `${k('forward')}${k('left')}${k('back')}${k('right')} move · Mouse look · ${k('jump')} jump · ${k('sprint')} sprint · ${k('crouch')} crouch<br>` +
+    `Left click fire · ${k('swap')} swap weapon · ${k('melee')} frying pan (hit them from behind!) · Right click scope<br>` +
+    `${k('interact')} pick up weapon / open ? crate · ${k('minimap')} bigger minimap · Walk over a medkit to heal<br>` +
+    `<b>Bullying:</b> ${k('interact')} behind someone = KICK ME sign · ${k('interact')} on a body = pick it up, near a bin/toilet = DUNK · ${k('draw')} on a body = draw on their face<br>` +
+    `Bucket on your head? Mash ${k('interact')} · ${k('rename')} = what your Rename Ray writes · ${k('emote1')}-${k('emote4')} taunts<br>` +
+    `${k('chat')} chat · ${k('scores')} scores · ${k('third')} 3rd person · F3 debug · F7 graphics quality`;
+}
+renderControls();
 
 function setupMap(mapId, peds, kits, crateState, worldState, mev) {
   game.mapId = mapId;
@@ -356,6 +363,116 @@ function applyWorld(w) {
   (w.b || []).forEach((up, i) => dyn.barrels[i]?.setEnabled(!!up));
   (w.d || []).forEach((open, i) => dyn.traps[i]?.setEnabled(!open));
 }
+
+// ---------- lobby / matches ----------
+function onMatch(m, quiet) {
+  if (!m) return;
+  const prev = game.match;
+  game.match = m;
+  const mode = MODES[m.set.mode];
+  const changed = !prev || prev.st !== m.st;
+  if (changed && !quiet) {
+    if (m.st === 'countdown') { sfx.airhorn(0.7); hud.banner(mode.name.toUpperCase(), esc(mode.desc), 3200); }
+    if (m.st === 'playing') {
+      sfx.fanfare(0.8);
+      hud.banner('GO!', m.set.mode === 'potato' ? `${m.set.limit} ${m.set.limit === 1 ? 'life' : 'lives'}. Don't hold the bomb.` : `First to ${m.set.limit} ${esc(mode.unit)}.`, 1800);
+    }
+    if (m.st === 'awards') { sfx.fanfare(1); setTimeout(() => sfx.clap(0.8), 600); }
+    if (m.st === 'lobby' && prev) hud.toast('Back in the lobby. Warm-up time.', 2500);
+  }
+  showAwards(m.st === 'awards' ? m.result : null, game.players, game.myId);
+  if (m.st === 'awards' && m.result) {
+    const back = $('awardsBack');
+    if (back) back.textContent = 'Back to the lobby in a few seconds...';
+  }
+  // who's out (Hot Potato)
+  const wasOut = prev?.out?.includes(game.myId);
+  const isOut = m.out?.includes(game.myId);
+  if (isOut && !wasOut && !quiet) hud.banner('YOU\'RE OUT', 'Spectating. Cheer (or heckle) from the afterlife.', 2600);
+  updateMapPanel();
+  refreshBoard();
+}
+
+// Every frame: match bar, countdown, the bomb, spectating, roles on avatars.
+let lastTick = 0, lastPanel = 0;
+function updateMatchHud(now) {
+  const m = game.match;
+  const bar = $('matchbar'), cd = $('countdown'), bn = $('bombnote'), sp = $('spectate');
+  const sNow = net.serverNow();
+  if (!m) { bar.classList.add('hidden'); return; }
+  const mode = MODES[m.set.mode];
+  const name = (id) => esc(nameOf(id));
+  // countdown 3, 2, 1
+  if (m.st === 'countdown') {
+    const left = Math.ceil((m.at - sNow) / 1000);
+    cd.classList.toggle('hidden', left <= 0 || left > 3);
+    if (cd.textContent !== String(left)) { cd.textContent = String(left); if (left > 0 && left <= 3) sfx.blip(); }
+  } else cd.classList.add('hidden');
+
+  let txt = '', hot = false;
+  if (m.st === 'lobby') txt = `WARM-UP · next: ${esc(mode.name)} on ${esc(MAPS[m.set.map]?.name ?? '')} · ${game.myId === game.hostId ? 'press Esc to start it' : 'waiting for the host'}`;
+  else if (m.st === 'countdown') txt = `${esc(mode.name)} starting...`;
+  else if (m.st === 'awards') txt = 'MATCH OVER';
+  else {
+    const left = Math.max(0, Math.ceil((m.at - sNow) / 1000));
+    const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    txt = `${esc(mode.short)} · ${clock}`;
+    if (m.set.mode === 'potato') {
+      if (m.bomb) {
+        const fl = Math.max(0, (m.fuse - sNow) / 1000);
+        txt += ` · 💣 ${m.bomb === game.myId ? 'YOU have' : `${name(m.bomb)} has`} the bomb`;
+        hot = fl < 5;
+        // ticking: faster as the fuse runs out (louder if it's yours)
+        const every = fl < 3 ? 150 : fl < 6 ? 300 : 600;
+        if (now - lastTick > every) {
+          lastTick = now;
+          const av = renderer.avatars.get(m.bomb);
+          const vol = m.bomb === game.myId ? 0.8 : av ? distVol(distTo([av.root.position.x, av.root.position.y, av.root.position.z])) * 0.6 : 0;
+          sfx.tick(vol, fl < 3);
+        }
+      } else txt += ' · 💣 a new bomb is coming...';
+      const alive = [...game.players.keys()].filter((id) => !m.out?.includes(id)).length;
+      txt += ` · ${alive} left`;
+    } else if (m.set.mode === 'kott') {
+      txt += m.king ? ` · 🚽 ${m.king === game.myId ? 'YOU are' : `${name(m.king)} is`} the king` : m.contested ? ' · 🚽 CONTESTED' : ' · 🚽 the throne is free!';
+    } else if (m.set.mode === 'jug' && m.jug) {
+      const s = game.snaps[game.snaps.length - 1]?.byId.get(m.jug);
+      const hp = m.jug === game.myId ? me.hp : s ? s[PS.HP] : m.jugMax;
+      txt += ` · ${m.jug === game.myId ? 'YOU are' : `${name(m.jug)} is`} the JUGGERNAUT <span class="bar"><i style="width:${Math.round(100 * hp / (m.jugMax || 1))}%"></i></span>`;
+    } else {
+      const top = [...game.scores.values()].sort((a, b) => b[3] - a[3])[0];
+      if (top) txt += ` · leader: ${name(top[0])} (${top[3]}/${m.set.limit})`;
+    }
+  }
+  bar.classList.remove('hidden');
+  bar.classList.toggle('hot', hot);
+  if (bar.dataset.t !== txt) { bar.dataset.t = txt; bar.innerHTML = txt; }
+  // you have the bomb!
+  const mine = m.st === 'playing' && m.set.mode === 'potato' && m.bomb === game.myId && !me.dead;
+  bn.classList.toggle('hidden', !mine);
+  if (mine) bn.textContent = `YOU HAVE THE BOMB! HIT SOMEONE! ${Math.max(0, (m.fuse - sNow) / 1000).toFixed(1)}`;
+  const out = m.st === 'playing' && m.out?.includes(game.myId);
+  sp.classList.toggle('hidden', !out);
+  if (out) sp.textContent = `You're out. Spectating ${nameOf(spectateTarget() ?? 0)}.`;
+  // roles on everyone's avatar
+  for (const [id, av] of renderer.avatars) {
+    const playing = m.st === 'playing';
+    av.setRole(playing && m.set.mode === 'potato' && m.bomb === id, playing && m.set.mode === 'jug' && m.jug === id, playing && m.set.mode === 'kott' && m.king === id);
+    if (playing && m.out?.includes(id) && (id !== game.myId || !killcam)) av.root.visible = false;
+  }
+  hazards.setThrone(m.set.mode === 'kott' && (m.st === 'playing' || m.st === 'countdown' || m.st === 'lobby'), m.king ? 'king' : m.contested ? 'contested' : '');
+  if (!input.locked && now - lastPanel > 250) { lastPanel = now; updateMapPanel(); }
+}
+
+// Out of the match: watch someone who isn't
+function spectateTarget() {
+  const m = game.match;
+  if (m?.set.mode === 'potato' && m.bomb && m.bomb !== game.myId) return m.bomb;
+  for (const id of game.players.keys()) if (id !== game.myId && !m?.out?.includes(id)) return id;
+  return null;
+}
+const jugScale = (id) => (game.match?.st === 'playing' && game.match.set.mode === 'jug' && game.match.jug === id ? JUG.scale : 1);
+const myMaxHp = () => (game.match?.st === 'playing' && game.match.set.mode === 'jug' && game.match.jug === game.myId ? game.match.jugMax : MAX_HP);
 
 // ---------- random match events ----------
 function onMatchEvent(m, quiet) {
@@ -603,6 +720,7 @@ const FEED = {
   trap: ['{v} was winning. Then the trapdoor opened.', 'The trapdoor ate {v}. Stay humble.', '{v} fell through the floor (the leader always does)'],
   printer: ['{v} was killed by a printer. PC LOAD LETTER.', '{v} died of paper cuts', 'The printer finally won against {v}'],
   barrel: ['{v} stood next to the red barrel', '{v} found out what the red barrels do', '{v} got barrelled'],
+  potato: ['{v} was holding the bomb. Classic {v}.', 'The hot potato went off in {v}\'s hands', '{v} is now mashed potato'],
   barrelby: ['{a} blew up a barrel next to {v}', '{a} turned {v} into fireworks', '{v} was barrel-bombed by {a}'],
 };
 function feedLine(e) {
@@ -615,10 +733,11 @@ function feedLine(e) {
   else if (e.how === 'trap') key = 'trap';
   else if (e.w === 'printer') key = 'printer';
   else if (e.w === 'barrel') key = e.a && e.a !== e.v ? 'barrelby' : 'barrel';
+  else if (e.w === 'potato') key = 'potato';
   else if (e.how === 'self' || e.a === e.v) key = e.w === 'egg' ? 'selfegg' : 'self';
   const opts = FEED[key] || FEED.pan;
   const line = opts[Math.floor(e.r * opts.length) % opts.length];
-  return line.replace('{a}', tagOf(e.a)).replace('{v}', tagOf(e.v)).replace('{d}', e.dist ?? '?');
+  return line.replaceAll('{a}', tagOf(e.a)).replaceAll('{v}', tagOf(e.v)).replace('{d}', e.dist ?? '?');
 }
 
 function distTo(p) {
@@ -725,12 +844,12 @@ function onEvent(e) {
         renderer.canvas.classList.add('killcam');
         const mineAv = renderer.avatars.get(mine);
         if (mineAv?.rag) mineAv.rag.follow = false;
-        const WORLD_KILL = { lava: 'by the floor (it was lava)', trap: 'by being too good. Stay humble.', printer: 'by a printer. A PRINTER.', barrel: 'by a red barrel', crate: 'by a box' };
-        const wname = e.w === 'barrel' ? 'Red Barrel' : e.w === 'lava' ? 'Lava' : WEAPONS[e.w]?.name ?? 'void';
+        const WORLD_KILL = { lava: 'by the floor (it was lava)', trap: 'by being too good. Stay humble.', printer: 'by a printer. A PRINTER.', barrel: 'by a red barrel', crate: 'by a box', potato: 'by the hot potato. You were holding it.' };
+        const wname = e.w === 'barrel' ? 'Red Barrel' : e.w === 'potato' ? 'Hot Potato' : e.w === 'lava' ? 'Lava' : WEAPONS[e.w]?.name ?? 'void';
         const by = e.a && e.a !== mine ? `by ${tagOf(e.a)} with the ${esc(wname)}` : WORLD_KILL[e.how] || WORLD_KILL[e.w] || (e.how === 'void' ? 'by gravity' : 'by yourself. Wow.');
         const title = e.how === 'back' ? 'YOU GOT BONKED' : e.how === 'void' ? 'YOU FELL OFF' : e.how === 'fall' ? 'GRAVITY WINS' : e.how === 'trap' ? 'TRAPDOORED'
           : e.how === 'lava' ? 'YOU MELTED' : e.w === 'printer' ? 'PAPER JAM' : e.w === 'barrel' ? 'KABOOM' : e.how === 'self' ? 'YOU PLAYED YOURSELF'
-          : e.w === 'crate' ? 'THE BOX WON'
+          : e.w === 'crate' ? 'THE BOX WON' : e.w === 'potato' ? 'MASHED POTATO'
           : { pan: 'YOU GOT PANNED', chicken: 'YOU GOT CLUCKED', egg: 'YOU GOT EGGED', sniper: e.scoped === 0 ? 'NO-SCOPED. OUCH.' : 'YOU GOT SNIPED',
               plunger: 'YOU GOT PLUNGED', blower: 'GONE WITH THE WIND', magnet: 'TOO ATTRACTIVE', banana: 'BANANA\'D', ball: 'DRIBBLED',
               yeet: 'YOU GOT YEETED', sticky: 'DEATH BY PAPERWORK', bucket: 'KICKED THE BUCKET' }[e.w] || 'YOU DIED (LOL)';
@@ -739,17 +858,18 @@ function onEvent(e) {
         hitStop = 0.15;
       } else if (e.a === mine) {
         hud.hit(true);
-        hud.toast(e.w === 'sniper' ? `+1  ${e.scoped === 0 ? 'NO-SCOPE! ' : ''}${e.dist} m sniped ${nameOf(e.v)}` : `+1  ${nameOf(e.v)} is sad now`);
+        const pts = !game.match || game.match.st !== 'playing' || game.match.set.mode === 'ffa' ? '+1  ' : '';
+        hud.toast(e.w === 'sniper' ? `${pts}${e.scoped === 0 ? 'NO-SCOPE! ' : ''}${e.dist} m sniped ${nameOf(e.v)}` : `${pts}${nameOf(e.v)} is sad now`);
       }
       break;
     }
     case EV.BOOM: {
       const d = distTo(e.p);
       if (e.w === 'bucket') { sfx.clang(distVol(d) * 0.8); fx.text(e.p, 'CLANG', '#c0c8d0', 0.6); break; }
-      if (e.w === 'barrel') {
+      if (e.w === 'barrel' || e.w === 'potato') {
         sfx.kaboom(Math.max(0.35, distVol(d)));
         fx.puff(e.p, 3, 0xff7a00); fx.puff([e.p[0], e.p[1] + 1, e.p[2]], 2.2, 0x555555); fx.stars(e.p, 10, 1.4);
-        fx.text([e.p[0], e.p[1] + 1.8, e.p[2]], 'KABOOM!', '#ff3b3b', 1.6);
+        fx.text([e.p[0], e.p[1] + 1.8, e.p[2]], e.w === 'potato' ? 'MASHED!' : 'KABOOM!', '#ff3b3b', 1.6);
         if (d < 16) renderer.addShake((1 - d / 16) * 0.9);
         break;
       }
@@ -805,6 +925,29 @@ function onEvent(e) {
       }
       break;
     }
+    case EV.BOMB: {
+      if (e.v === mine) {
+        sfx.ding(); renderer.addShake(0.2);
+        hud.toast(e.a ? `${nameOf(e.a)} gave you the bomb! Hit someone, fast!` : 'You got the bomb! Hit someone, fast!', 2200);
+      } else if (e.a === mine) { sfx.pickup(0.8); hud.toast(`Bomb passed to ${nameOf(e.v)}. Run!`, 1600); }
+      else hud.feed(e.a ? `${tagOf(e.a)} passed the bomb to ${tagOf(e.v)}` : `${tagOf(e.v)} got the bomb`, false);
+      break;
+    }
+    case EV.OUT: {
+      hud.feed(`${tagOf(e.id)} is OUT`, e.id === mine);
+      if (e.id !== mine) hud.toast(`${nameOf(e.id)} is out!`, 1600);
+      break;
+    }
+    case EV.JUG: {
+      sfx.airhorn(0.6);
+      if (e.id === mine) hud.banner('YOU ARE THE JUGGERNAUT', 'Big, tanky, and everyone is coming for you.', 2600);
+      else hud.banner('NEW JUGGERNAUT', `${esc(nameOf(e.id))}${e.by === e.id ? ' took the crown' : ''}. Bully them.`, 2000);
+      break;
+    }
+    case EV.THRONE: {
+      if (e.id === mine) { sfx.flush(0.35); hud.toast('+1 on the throne', 700); }
+      break;
+    }
     case EV.TRAP: {
       const t = MAPS[game.mapId].trapdoors[e.i];
       if (t) { sfx.trombone(Math.max(0.4, distVol(distTo(t.p)))); fx.text([t.p[0], t.p[1] + 1.5, t.p[2]], 'TRAPDOOR!', '#ff3b3b', 1.3); }
@@ -829,8 +972,8 @@ function onEvent(e) {
 }
 
 // GIANT MODE: everyone is drawn 1.8x bigger, scaled from the feet (bodies stay normal-sized).
-function giantify(av, flags) {
-  const g = flags & PF.DEAD ? 1 : MODS.giant;
+function giantify(av, flags, extra = 1) {
+  const g = flags & PF.DEAD ? 1 : MODS.giant * extra;
   if (av.root.scale.x !== g) av.root.scale.setScalar(g);
   if (g !== 1) av.root.position.y += (g - 1) * (PLAYER.halfHeight + PLAYER.radius);
 }
@@ -875,7 +1018,7 @@ function onBullyEvent(e) {
       if (e.v === mine) { sfx.pop(0.8); hud.toast(`Got the ${e.b} off. Freedom.`); }
       break;
     case EV.CARRY:
-      if (e.a === mine) { me.carrying = e.v; hud.toast(`You picked up ${nameOf(e.v)}. Find a bin or a toilet and press E.`); sfx.pop(0.6); }
+      if (e.a === mine) { me.carrying = e.v; hud.toast(`You picked up ${nameOf(e.v)}. Find a bin or a toilet and press ${keyName(input.binds.interact)}.`); sfx.pop(0.6); }
       if (e.v === mine) { me.respawnAt = performance.now() + e.r * 1000; hud.toast('Someone picked up your body. This is fine.'); }
       break;
     case EV.DROP:
@@ -990,7 +1133,7 @@ function bullyPrompt(st) {
   if (lk && (lk.flags & (LF.BUCKET | LF.PLUNGER))) return '';
   if (me.carrying) {
     const b = binNear(st);
-    return b ? `<b>E</b> DUNK ${esc(nameOf(me.carrying))} into the ${BIN_NAMES[b.kind]}!` : '<b>E</b> throw the body · take it to a bin or toilet to dunk it';
+    return b ? `<b>${K('interact')}</b> DUNK ${esc(nameOf(me.carrying))} into the ${BIN_NAMES[b.kind]}!` : `<b>${K('interact')}</b> throw the body · take it to a bin or toilet to dunk it`;
   }
   let body = null, back = null, bodyD = 2.0;
   for (const [id, av] of renderer.avatars) {
@@ -1005,8 +1148,8 @@ function bullyPrompt(st) {
       if ((-Math.sin(av.s.yaw) * dx - Math.cos(av.s.yaw) * dz) / d < -0.2) back = id;
     }
   }
-  if (body) return `<b>E</b> pick up ${esc(nameOf(body))} · <b>R</b> draw on their face`;
-  if (back) return `<b>E</b> stick a KICK ME sign on ${esc(displayName(back))}'s back`;
+  if (body) return `<b>${K('interact')}</b> pick up ${esc(nameOf(body))} · <b>${K('draw')}</b> draw on their face`;
+  if (back) return `<b>${K('interact')}</b> stick a KICK ME sign on ${esc(displayName(back))}'s back`;
   return '';
 }
 function updatePrompt(st) {
@@ -1016,14 +1159,14 @@ function updatePrompt(st) {
     const isCarry = !!me.carrying || (game.looks.get(game.myId)?.flags & (LF.BUCKET | LF.PLUNGER));
     if (isCarry) txt = bully;
     MAPS[game.mapId].crates.forEach((c, i) => {
-      if (!txt && game.crates[i] && Math.hypot(st.x - c.p[0], (st.y - PLAYER.halfHeight) - (c.p[1] + 0.6), st.z - c.p[2]) < 1.9) txt = '<b>E</b> open the mystery crate';
+      if (!txt && game.crates[i] && Math.hypot(st.x - c.p[0], (st.y - PLAYER.halfHeight) - (c.p[1] + 0.6), st.z - c.p[2]) < 1.9) txt = `<b>${K('interact')}</b> open the mystery crate`;
     });
     const list = MAPS[game.mapId].pedestals;
     for (let i = 0; i < list.length; i++) {
       const pd = list[i];
       if (!game.peds[i]) continue;
       const d = Math.hypot(st.x - pd.p[0], (st.y - PLAYER.halfHeight) - (pd.p[1] + 0.6), st.z - pd.p[2]);
-      if (d < 1.8 && !txt) { txt = st.slots.includes(pd.w) ? '' : `<b>E</b> grab the ${esc(WEAPONS[pd.w].name)}`; break; }
+      if (d < 1.8 && !txt) { txt = st.slots.includes(pd.w) ? '' : `<b>${K('interact')}</b> grab the ${esc(WEAPONS[pd.w].name)}`; break; }
     }
     if (!isCarry && bully && !txt.includes('crate')) txt = bully;   // bodies and backs beat pedestals (same order as the server)
   }
@@ -1174,6 +1317,15 @@ function frame(now) {
       const look = v3(ragPos.x, ragPos.y + 0.2, ragPos.z);
       orbitCamera(cam, look, 0.9, a, -0.4, 3.4);
       cam.lookAt(look.x, look.y, look.z);
+    } else if (me.dead && game.match?.st === 'playing' && game.match.out?.includes(game.myId) && spectateTarget()) {
+      // out of the match: orbit whoever is still in it
+      const av = renderer.avatars.get(spectateTarget());
+      const p = av ? av.root.position : pos;
+      const pitch = Math.min(-0.25, input.pitch);
+      cam.rotation.set(pitch, input.yaw, 0);
+      orbitCamera(cam, p, 1.0, input.yaw, pitch, 5);
+      if (performance.now() - (me.deathAt || 0) > 3000) hud.death(false);
+      else hud.deathTimer(0);
     } else if (me.dead) {
       // look at your own sad corpse from above
       const pitch = Math.min(-0.35, input.pitch);
@@ -1196,24 +1348,24 @@ function frame(now) {
       mine.setLocalVisible(renderer.thirdPerson || me.dead || stunned);
       mine.setWeapon(held);
       mine.update(pos, { x: st.vx, y: st.vy, z: st.vz }, input.yaw, input.pitch, st.flags, vdt);
-      giantify(mine, st.flags);
+      giantify(mine, st.flags, jugScale(game.myId));
     }
     // sniper scope: zoom the world camera, slow the mouse, hide the gun
     const scoped = (st.flags & PF.SCOPED) !== 0 && !me.dead && !stunned && !killcam;
     if (scoped && !me.wasScoped) sfx.zoom(0.8);
     me.wasScoped = scoped;
-    const fov = renderer.setZoom(scoped ? WEAPONS.sniper.zoomFov : 80, dt);
-    input.zoom = fov / 80;
+    const fov = renderer.setZoom(scoped ? WEAPONS.sniper.zoomFov : baseFov, dt);
+    input.zoom = fov / baseFov;
     hudEl.classList.toggle('scoped', fov < 45);
     renderer.followShadow(pos.x, pos.z);
     updatePrompt(st);
     renderer.vm.setWeapon(MODS.pans ? null : held);
     renderer.vm.update(vdt, Math.hypot(st.vx, st.vz), !(st.flags & PF.GROUNDED));
-    hud.setHealth(me.hp);
+    hud.setHealth(me.hp, myMaxHp());
     hudEl.classList.toggle('dead', me.dead);
     hud.setWeapons(MODS.pans ? [{ id: 'pan', key: 'LMB', name: 'Frying Pan (only)', on: true, cd: st.mcd / WEAPONS.pan.cooldown }] : [
-      ...st.slots.map((id, i) => ({ id, key: i === st.slot ? 'LMB' : 'Q', name: WEAPONS[id].name, on: i === st.slot, cd: i === st.slot ? st.cd / WEAPONS[id].cooldown : 0 })),
-      { id: 'pan', key: 'F', name: 'Frying Pan', on: false, cd: st.mcd / WEAPONS.pan.cooldown },
+      ...st.slots.map((id, i) => ({ id, key: i === st.slot ? 'LMB' : keyName(input.binds.swap), name: WEAPONS[id].name, on: i === st.slot, cd: i === st.slot ? st.cd / WEAPONS[id].cooldown : 0 })),
+      { id: 'pan', key: keyName(input.binds.melee), name: 'Frying Pan', on: false, cd: st.mcd / WEAPONS.pan.cooldown },
     ]);
 
     // everybody else: slightly in the past (adaptive delay), interpolated
@@ -1225,7 +1377,7 @@ function frame(now) {
       av.root.visible = !!s;
       if (!s) { av.setLaser(false); continue; }
       syncRagdoll(id, av, s.pos, s.vel, s.yaw, s.flags);
-      if (vdt > 0) { av.setWeapon(MODS.pans ? 'pan' : s.w); av.update(s.pos, s.vel, s.yaw, s.pitch, s.flags, vdt); giantify(av, s.flags); }
+      if (vdt > 0) { av.setWeapon(MODS.pans ? 'pan' : s.w); av.update(s.pos, s.vel, s.yaw, s.pitch, s.flags, vdt); giantify(av, s.flags, jugScale(id)); }
       if (s.flags & PF.SCOPED && !(s.flags & (PF.DEAD | PF.RAGDOLL))) {
         const o = v3(s.pos.x, s.pos.y + PLAYER.eyeOffset, s.pos.z);
         const d = aimDir(s.yaw, s.pitch);
@@ -1241,6 +1393,7 @@ function frame(now) {
     minimap.draw(pos, input.yaw, st, game, renderer.avatars, shotPings, dt);
     renderProjectiles();
     const lavaY = updateMatchEvent();
+    updateMatchHud(now);
     hazards.update(vdt, lavaY, (id) => {
       const av = renderer.avatars.get(id);
       if (!av || !av.root.visible) return id === game.myId ? pos : null;

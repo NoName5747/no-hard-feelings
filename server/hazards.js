@@ -77,8 +77,8 @@ export class Hazards {
       }
     }
     for (const o of g.players.values()) {
-      const [a, e] = bodySegment(o.st, o.st.flags);
-      const d = Math.max(0, distPointSegment(c, a, e) - HR());
+      const [a, e] = bodySegment(o.st, o.st.flags, o.scale || 1);
+      const d = Math.max(0, distPointSegment(c, a, e) - HR(o.scale || 1));
       if (d > BARREL.splash) continue;
       const mid = v3(o.st.x, o.st.y, o.st.z);
       const toMid = sub(mid, c);

@@ -3,7 +3,9 @@
 A really stupid LAN party shooter for 2–8 friends. Bonk them, bully them, apologise later (optional).
 Everything runs in the browser. The host runs one Node.js process, and everybody else opens a URL.
 
-> **Status:** Milestone 6 of 7. Thirteen stupid weapons on pedestals and in mystery crates, five maps picked by the host
+> **Status:** Milestone 7 of 7: it's a full game. A lobby where the host picks the mode, map and score limit, four game modes
+> (Free For All, Hot Potato, King of the Toilet, Bully the Juggernaut), an end-of-match awards screen, and a settings menu
+> with rebindable keys. Thirteen stupid weapons on pedestals and in mystery crates, five maps
 > (a small gym, an office, a rooftop, a big backyard and a huge two-floor megastore), random match events every minute
 > (low gravity, frying pans only, the floor is lava, giant mode, inverted mouse, sudden friendship), map hazards
 > (explosive barrels, printers that shoot paper, fans, a conveyor belt into a shredder, a trapdoor only the leader can't see)
@@ -41,6 +43,9 @@ The first player to join is the host (👑).
 
 ## Controls
 
+These are the defaults. Press **Esc** and click **⚙ SETTINGS** to rebind any of them (click a key, then press the new one;
+Esc clears it), and to change mouse sensitivity, invert mouse Y, volume and field of view. Settings are saved per browser.
+
 | Key | Action |
 |---|---|
 | WASD / arrows | move |
@@ -63,11 +68,32 @@ The first player to join is the host (👑).
 | F3 | network debug overlay |
 | F7 | graphics quality: auto → pretty → normal → potato |
 
+## Lobby & game modes
+
+Everyone starts in the **lobby**: a warm-up where you can already run around and shoot each other (it's scored like Free For All,
+and random events are off). The **host** (whoever joined first, 👑 on the scoreboard) presses **Esc** and picks the
+**mode**, the **map**, the **score limit** and whether **random events** are on, then hits **START MATCH**. Everyone else sees
+what's coming. There's a 3-2-1 countdown, the scores reset, and the bar at the top of the screen shows the mode, the time left
+and what's going on. A match ends when someone reaches the limit, or after 10 minutes (best score wins).
+The host can stop a match early with **End match** (click twice) on the Esc screen.
+
+| Mode | Players | How it works |
+|---|---|---|
+| **Free For All** | 1+ | Kills, dunks and KICK ME kicks are worth points. First to the limit (5–30) wins. |
+| **Hot Potato** | 2+ | One player has a ticking bomb (it's on their head, and everyone hears it tick, faster near the end). **Hit anyone with anything** to pass it on (no instant tag-backs). When the fuse runs out (16–26 seconds) the bomb goes off: the holder loses a life and everyone nearby gets blasted. Lose all your lives (1, 2, 3 or 5) and you're out: you spectate the others. **Last one standing wins.** Normal deaths don't cost lives, and if you kill the bomb holder, the bomb is yours. |
+| **King of the Toilet** | 1+ | A golden toilet sits in the middle of the map. Stand in the gold ring **alone** and you get a point every second. Two or more people in the ring: CONTESTED, nobody scores. First to 30–120 seconds on the throne wins. |
+| **Bully the Juggernaut** | 2+ | One player is the **Juggernaut**: 1.5 times bigger, 100 + 150 HP per other player, barely moves when hit, only has the chicken and the Yeet Cannon and can't pick anything up. Everyone else is on the same team (no friendly fire). Kill the Juggernaut for **+3** and you become the next one. The Juggernaut gets +1 per kill. |
+
+### Awards
+
+When the match ends everyone sees a podium (top 3) and the awards:
+**Most Bullied** (got signed, bucketed, doodled on, renamed and dunked the most), **Biggest Coward** (most kills from behind),
+**Gravity's Victim** (most falls off the world), **Hat Tower** (tallest stack of hats), **Dunk Master** (most dunks) and
+**Friendly Fire Champion** (most damage to yourself). After 15 seconds everyone is back in the lobby.
+
 ## Maps
 
-The **host** (whoever joined first; shown in the scoreboard) picks the map. Press **Esc** to open the pause screen,
-then click a map name **twice** (the second click confirms). Everyone is moved to the new map at once and the scores reset.
-Everyone else sees which map is on.
+The host picks the map in the lobby. Everyone is moved to the new map at once.
 
 | Map | What's there |
 |---|---|
@@ -75,7 +101,7 @@ Everyone else sees which map is on.
 | **Cubicle Hell** | A medium office (48 × 36 m). Rows of cubicles, filing cabinets for cover, a break room with a water cooler and a vending machine, a restroom with a toilet for dunking, and the boss's glass office with a nice rug. The rug has a **trapdoor** in it. Two **printers** on the east wall shoot paper at whoever stands in front of them. In the mailroom a big **fan** blows you onto a **conveyor belt** that feeds the **shredder** (a pit: you don't come back). Four red barrels. |
 | **Rooftop Rumble** | Four rooftops at different heights, 40 m above the street, with wooden planks between them and hardly any railings. Pink bounce pads get you up to the billboard (sniper pedestal) and back up from the low roof. AC units with big fans blow you toward the edges. Climb the crates to the top of the water tower. The roof hatch is the trapdoor. Five red barrels, a dumpster and bins. It's all about pushing people off: bring the leaf blower. |
 | **Bargain Megastore** | Huge (120 × 90 m) and fully indoors: a giant store with two floors. Ground floor: a shelf maze, a warehouse with box stacks and a dumpster, a wall of TVs, the checkouts and two giant toilets from the bathroom showroom. Take the escalators or the bounce pad in the fountain atrium up to the offices, the bed department (the beds are trampolines), the food court and the sports department. Glass railings around the atrium. |
-| **Backyard Bonanza** | Big (about 100 × 80 m). A two-storey house with a roof terrace (climb the crates to the attic roof: sniper nest), a treehouse (take the pink bounce pad next to it: second sniper), a swimming pool (swim with Space; falling into it never hurts), hedges for cover, a shed, a giant garden gnome, a dumpster, trash bins and an outdoor toilet (don't ask). The east side is an open cliff. Don't go east. |
+| **Backyard Bonanza** | Big (about 100 × 80 m). A two-storey house with a roof terrace (climb the crates to the attic roof: sniper nest), a treehouse (take the pink bounce pad next to it: Yeet Cannon), a swimming pool (swim with Space; falling into it never hurts), hedges for cover, a shed, a giant garden gnome, a dumpster, trash bins and an outdoor toilet (don't ask). The east side is an open cliff. Don't go east. |
 
 **Bounce pads** (pink squares) launch you straight up.
 
@@ -100,7 +126,7 @@ so being quiet keeps you hidden. Press **M** for a bigger one.
 
 Everyone spawns with the **Rubber Chicken Shotgun** and the **Egg Rocket Launcher**, plus the **Frying Pan** on F.
 Better toys sit on **pedestals** (a yellow podium with a weapon spinning above it). Walk up and press **E**: it replaces
-the weapon in your hands. A pedestal refills 15–25 seconds after someone grabs it, and you lose pedestal weapons when you die.
+the weapon in your hands. A pedestal refills 15–30 seconds after someone grabs it (the sniper takes 45), and you lose pedestal weapons when you die.
 
 **Mystery crates** (purple boxes with a "?") give you a random weapon when you press **E**. Sometimes it's a trap and it
 explodes in your face. A crate comes back 30 seconds later.
@@ -121,7 +147,7 @@ When you hit someone, the damage pops up as a number above them (bigger number, 
 | **Sticky Note Pistol** | Weak and fast. Every hit slaps a rude sticky note on the victim's screen for a few seconds. |
 | **Bucket** | Throw it at someone's head. Their screen goes almost black until they mash **E** to pull it off (or wait 8 seconds). |
 | **Rename Ray** (rare) | No damage. Whoever you hit gets a new name tag until they die. Press **N** to choose the name (16 characters max), or leave it empty for a random insult. One pedestal on the megastore's upper floor, or a lucky crate. |
-| **Long Boi 3000** (pedestal only) | Sniper. One hit kills, at any range. Hold **right click** to scope in (big zoom, slower mouse, slower walk); scoped shots go exactly where the dot is. Shots from the hip wobble. While scoped, everyone else sees a red laser and a lens glint coming from you. Slow to reload. Kill feed shows the distance, and NO-SCOPES get called out. |
+| **Long Boi 3000** (rare) | Sniper. 99 damage at any range: one hit leaves a full-health friend on 1 HP, so anyone who's already hurt dies. One pedestal on most maps, none in the office (it takes 45 seconds to come back) and very rarely in a crate. Hold **right click** to scope in (big zoom, slower mouse, slower walk); scoped shots go exactly where the dot is. Shots from the hip wobble. While scoped, everyone else sees a red laser and a lens glint coming from you. Slow to reload. Kill feed shows the distance, and NO-SCOPES get called out. |
 
 You have 100 HP (labelled "SELF-ESTEEM") and respawn 3 seconds after dying. A kill is worth 1 point.
 Dying by your own egg, or falling off the world without anyone's help, costs you a point.
@@ -260,4 +286,4 @@ To remove it later: `sudo ufw delete allow 3000/tcp`.
 4. ✅ All the dumb weapons + pedestals + mystery crate
 5. ✅ Bullying mechanics, hat towers, Nemesis
 6. ✅ Random events + office and rooftop maps + hazards
-7. Lobby, game modes, awards screen, polish
+7. ✅ Lobby, game modes, awards screen, settings and keybinds

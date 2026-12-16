@@ -93,7 +93,7 @@ export class Bullying {
   // Somebody hurt v. A KICK ME sign pays out to the first person (other than the slapper) who does it.
   onHit(v, attacker, dmg) {
     if (!v.sign || !attacker || attacker === v || attacker.id === v.sign || dmg <= 0) return;
-    attacker.points++;
+    this.g.match.addPoints(attacker, 1, 'kick');
     attacker.stats.kicks++;
     v.stats.bullied++;
     v.sign = 0;
@@ -119,7 +119,7 @@ export class Bullying {
       }
       // revenge: killing your nemesis counts double
       if (attacker.nemesis === v.id) {
-        attacker.points++;
+        this.g.match.addPoints(attacker, 1, 'revenge');
         attacker.stats.revenges++;
         attacker.nemesis = 0;
         this.g.event({ k: EV.REVENGE, a: attacker.id, v: v.id });
@@ -274,7 +274,7 @@ export class Bullying {
     v.st.vx = v.st.vz = 0; v.st.vy = -2;
     v.col.setTranslation({ x: v.st.x, y: v.st.y, z: v.st.z });
     v.respawnTick = this.tick + DUNK_RESPAWN;
-    by.points++;
+    this.g.match.addPoints(by, 1, 'dunk');
     by.stats.dunks++;
     v.stats.dunked++;
     v.stats.bullied++;

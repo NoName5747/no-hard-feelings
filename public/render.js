@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { PLAYER } from '/shared/constants.js';
 import { PF, LF } from '/shared/protocol.js';
-import { makeHatStack, makeMark, makeKickMeSign, makeBucket, makeFacePlunger, makeCrown, makeUnderdogLabel, makeNemesisLabel, makeHorn, makeHands, HEAD_TOP } from './looks.js';
+import { makeHatStack, makeMark, makeKickMeSign, makeBucket, makeFacePlunger, makeCrown, makeUnderdogLabel, makeNemesisLabel, makeHorn, makeHands, HEAD_TOP, makeBomb, makeJugLabel, makeKingLabel } from './looks.js';
 
 export class Renderer {
   constructor(container) {
@@ -825,6 +825,24 @@ class Avatar {
     let ly = this.tagY + 0.32;
     if (this.udLabel) { this.udLabel.position.y = ly; ly += 0.3; }
     if (this.nemLabel) this.nemLabel.position.y = ly;
+  }
+
+  // Match roles: bomb on the head (Hot Potato), JUGGERNAUT / KING labels
+  setRole(bomb, jug, king) {
+    if (bomb && !this.bomb) { this.bomb = makeBomb(); this.deco.add(this.bomb); }
+    else if (!bomb && this.bomb) { this.deco.remove(this.bomb); this.bomb = null; }
+    if (this.bomb) {
+      this.bomb.position.y = this.towerH || 0;
+      const sp = this.bomb.userData.spark;
+      sp.scale.setScalar(0.7 + Math.random() * 0.8);
+    }
+    if (jug && !this.jugLabel) { this.jugLabel = makeJugLabel(); this.root.add(this.jugLabel); }
+    else if (!jug && this.jugLabel) { this.root.remove(this.jugLabel); this.jugLabel = null; }
+    if (king && !this.kingLabel) { this.kingLabel = makeKingLabel(); this.root.add(this.kingLabel); }
+    else if (!king && this.kingLabel) { this.root.remove(this.kingLabel); this.kingLabel = null; }
+    const y = this.tagY + 0.32 + (this.udLabel ? 0.3 : 0) + (this.nemLabel ? 0.3 : 0);
+    if (this.jugLabel) { this.jugLabel.position.y = y; this.jugLabel.visible = !this.isLocal && this.root.visible; }
+    if (this.kingLabel) { this.kingLabel.position.y = y + (this.jugLabel ? 0.3 : 0); this.kingLabel.visible = !this.isLocal && this.root.visible; }
   }
 
   // taunts: 1 crouch-spam, 2 dance, 3 slow clap, 4 horn

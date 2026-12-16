@@ -1,7 +1,7 @@
 // Every message that crosses the wire is defined here. Messages are JSON
 // objects with a short `t` (type) field. Keep it boring and greppable.
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 // Client -> Server
 export const C2S = {
@@ -9,7 +9,10 @@ export const C2S = {
   INPUT: 'in',        // { c: [[seq, buttons, yaw, pitch, viewTime], ...] }
   PING: 'ping',       // { c: clientTimeMs }
   CHAT: 'chat',       // { m: text }
-  SET_MAP: 'setmap',  // { map }   host only: switch map (resets the round)
+  SET_MAP: 'setmap',  // { map }   host only, in the lobby: switch map (same as LOBBY with just a map)
+  LOBBY: 'lobby',     // { mode?, map?, limit?, events? }   host only, in the lobby: match settings
+  START: 'start',     // {}   host only: start the match
+  ABORT: 'abort',     // {}   host only: stop the match and go back to the lobby
   RENAME: 'rename',   // { n }   what your Rename Ray writes on people's name tags
 };
 
@@ -32,6 +35,7 @@ export const S2C = {
   HAZ: 'haz',         // { h: [[id, x, y, z], ...] }  banana peels lying on the floor
   LOOKS: 'looks',     // { l: [[id, hats[], marks[], alias, lookFlags, nemesisId], ...] }  see LF
   MATCHEV: 'mev',     // { e: eventId|null, ph: 'warn'|'on'|'off', at: serverMs it starts, dur: s, ropes?: [[a,b]...] }  random match event
+  MATCH: 'match',     // match state, see server/match.js state()
   WORLD: 'world',     // { b: [0|1...], d: [0|1...] }  explosive barrels standing / trapdoors open
 };
 
@@ -73,6 +77,10 @@ export const EV = {
   TRAP: 'trap',       // { id, i }                     trapdoor i opened under the leader id
   PRINT: 'print',     // { i }                         printer i spat out a sheet of paper
   ROPE: 'rope',       // { a, b }                      (friendship) the rope between a and b snapped tight
+  BOMB: 'bomb',       // { a, v }                      Hot Potato: a passed the bomb to v (a = 0: it was handed out)
+  OUT: 'out',         // { id }                        Hot Potato: id is out of lives
+  JUG: 'jug',         // { id, by }                    id is the new Juggernaut (by = who killed the old one)
+  THRONE: 'throne',   // { id }                        id scored a point on the golden toilet
 };
 
 // Input button bitmask

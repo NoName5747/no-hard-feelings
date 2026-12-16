@@ -47,6 +47,23 @@ const ropeGeo = new THREE.CylinderGeometry(0.04, 0.04, 1, 6).translate(0, 0.5, 0
 const barrelMat = M(0xd42020), bandMat = M(0xffd21f), lidMat = M(0x8a1010);
 const bladeMat = M(0x2b2b2b), hubMat = M(0xc0c0c0);
 const ropeMat = M(0xc8955a);
+function makeThrone() {
+  const g = new THREE.Group();
+  const gold = new THREE.MeshLambertMaterial({ color: 0xffc21f, emissive: 0x553300 });
+  const white = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.45, 0.5, 16), gold); base.position.y = 0.25;
+  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.4, 0.3, 18), gold); bowl.position.y = 0.6;
+  const seat = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.08, 8, 20), white); seat.rotation.x = Math.PI / 2; seat.position.y = 0.77;
+  const tank = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.3, 0.35), gold); tank.position.set(0, 1.1, 0.6);
+  const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.3, 0.25, 5, 1, true), gold); crown.position.set(0, 1.9, 0.6);
+  for (const m of [base, bowl, tank, crown]) m.castShadow = true;
+  const ring = new THREE.Mesh(new THREE.RingGeometry(2.0, 2.2, 40), new THREE.MeshBasicMaterial({ color: 0xffd21f, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03;
+  g.add(base, bowl, seat, tank, crown, ring);
+  g.userData.ring = ring;
+  return g;
+}
+
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _m = new THREE.Vector3();
 
 export class MapHazards {
@@ -161,6 +178,20 @@ export class MapHazards {
     }
     this.lava.visible = false;
     this.setRopes(null);
+    // King of the Toilet: a golden throne (only shown in that mode)
+    this.throne = makeThrone();
+    this.throne.position.set(map.throne[0], map.throne[1], map.throne[2]);
+    this.throne.rotation.y = Math.atan2(-map.throne[0], -map.throne[2]) + Math.PI;   // facing the middle of the map
+    this.throne.visible = false;
+    this.group.add(this.throne);
+  }
+
+  // mode: show it? state: 'king' | 'contested' | ''
+  setThrone(show, state) {
+    if (!this.throne) return;
+    this.throne.visible = show;
+    const ring = this.throne.userData.ring;
+    ring.material.color.set(state === 'king' ? 0x3bff6f : state === 'contested' ? 0xff3b3b : 0xffd21f);
   }
 
   // Server WORLD state: { b: barrels up, d: trapdoors open }
@@ -190,6 +221,11 @@ export class MapHazards {
   update(dt, lavaY, posOf) {
     this.t += dt;
     for (const b of this.belts) b.tex.offset.x -= b.speed * dt;
+    if (this.throne?.visible) {
+      const r = this.throne.userData.ring;
+      r.rotation.z += dt * 0.8;
+      r.material.opacity = 0.55 + Math.sin(this.t * 4) * 0.2;
+    }
     for (const f of this.fans) {
       f.rotor.rotation.z += dt * 22;
       for (const s of f.streaks) {

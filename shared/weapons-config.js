@@ -29,7 +29,7 @@ export const WEAPONS = {
   },
   sniper: {
     id: 'sniper', idx: 3, name: 'Long Boi 3000', kind: 'hitscan',
-    damage: 250, range: 160,  // one shot, one very sad friend
+    damage: 99, range: 160,   // leaves a full-health friend on 1 hp. One more poke and they're done
     cooldown: 80,
     hipSpread: 0.06,          // unscoped shots wander. Scope in (RMB) to be accurate
     knockback: 14, lift: 6,
@@ -166,7 +166,7 @@ export function ballDir(seq, yaw, pitch) {
 
 // What the mystery crate can give you. 'trap' = it explodes in your face.
 export const CRATE_LOOT = [
-  ['chicken', 8], ['egg', 8], ['sniper', 4], ['plunger', 10], ['blower', 10], ['banana', 10],
+  ['chicken', 8], ['egg', 8], ['sniper', 2], ['plunger', 10], ['blower', 10], ['banana', 10],
   ['magnet', 10], ['ball', 10], ['yeet', 8], ['sticky', 10], ['bucket', 9], ['rename', 6], ['trap', 12],
 ];
 

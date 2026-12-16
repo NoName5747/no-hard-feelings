@@ -97,7 +97,7 @@ function gym() {
       [-12, 1, 9, Math.PI * 0.75], [12, 4, -5, -Math.PI / 2], [-6, 3, 4, 0], [10, 1, -9, -Math.PI * 0.25],
     ],
     pedestals: [
-      { p: [12.5, 3.2, -5.5], w: 'sniper', respawn: 25 },
+      { p: [12.5, 3.2, -5.5], w: 'sniper', respawn: 45 },
       { p: [-6, 1.8, 4], w: 'yeet', respawn: 25 },
       { p: [-12, 0, -4], w: 'banana', respawn: 20 },
       { p: [14, 0, -10], w: 'blower', respawn: 20 },
@@ -239,8 +239,8 @@ function backyard() {
       sp(12, 8), sp(20, -30), sp(38, -14), sp(42, 30), sp(30, 32), sp(-2, 0),
     ],
     pedestals: [
-      { p: [-8, 7.4, -2], w: 'sniper', respawn: 25 },
-      { p: [-36.5, 7.0, -27.5], w: 'sniper', respawn: 25 },
+      { p: [-8, 7.4, -2], w: 'sniper', respawn: 45 },
+      { p: [-36.5, 7.0, -27.5], w: 'yeet', respawn: 30 },     // treehouse
       { p: [-20, 0, 0], w: 'plunger', respawn: 20 },
       { p: [42, 0, -18], w: 'blower', respawn: 20 },   // right next to the cliff. You're welcome
       { p: [-32, 0, 15], w: 'magnet', respawn: 20 },
@@ -351,7 +351,7 @@ function megastore() {
       [-55, 6.4, -40, Math.PI / 2], [40, 6.4, -30, -Math.PI / 2], [-40, 6.4, 30, Math.PI / 2], [40, 6.4, 35, Math.PI], [0, 6.4, -35, 0],
     ].map(([x, y, z]) => [x, y, z, Math.atan2(x, z)]), // everyone starts looking at the atrium
     pedestals: [
-      { p: [-56, 6.4, 0], w: 'sniper', respawn: 25 },
+      { p: [-56, 6.4, 0], w: 'sniper', respawn: 45 },
       { p: [0, 6.4, -25], w: 'plunger', respawn: 20 },
       { p: [-30, 0, 0], w: 'blower', respawn: 20 },
       { p: [30, 0, 0], w: 'magnet', respawn: 20 },
@@ -589,7 +589,7 @@ function rooftop() {
       [-12, 0, -4], [6, 0, 2], [-8, 0, 10], [0, 0, -2], [22, 3, -6], [29, 3, 2], [20, -3, 24], [27, -3, 13],
     ].map(([x, y, z]) => [x, y, z, Math.atan2(x - 2, z)]),
     pedestals: [
-      { p: [-29, 6, -4], w: 'sniper', respawn: 25 },
+      { p: [-29, 6, -4], w: 'sniper', respawn: 45 },
       { p: [2, 6.3, -9], w: 'yeet', respawn: 25 },
       { p: [20, 3, -1], w: 'blower', respawn: 20 },
       { p: [-10, 0, 3], w: 'magnet', respawn: 20 },
@@ -627,6 +627,7 @@ function finish(m) {
   m.barrels = m.barrels || [];
   m.trapdoors = m.trapdoors || [];
   m.lava = m.lava || [-1, 0.9];
+  m.throne = m.throne || THRONES[m.id] || [0, 0, 0];
   // push zones for the movement code: conveyor belts (carry you while you stand on them) and fan wind
   m.push = [
     ...m.boxes.filter((b) => b.tag === 'conveyor').map((b) => {
@@ -647,6 +648,9 @@ function finish(m) {
   ];
   return m;
 }
+
+// golden toilet for King of the Toilet (an open spot near the middle of each map)
+const THRONES = { gym: [2, 0, 2], backyard: [1, 0, -3], megastore: [0, 0, 6], office: [0, 0, 0], rooftop: [0, 0, 2] };
 
 export const MAPS = { gym: finish(gym()), backyard: finish(backyard()), megastore: finish(megastore()), office: finish(office()), rooftop: finish(rooftop()) };
 export const DEFAULT_MAP = 'gym';
