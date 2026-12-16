@@ -40,6 +40,7 @@ export const WEAPONS = {
     speed: 32, gravity: 3, life: 1.6, radius: 0.18,
     damage: 20, cooldown: 45,
     pull: 14,                 // hit a player: yank them to you
+    faceTime: 5, facePresses: 3,   // ...and it sticks on their face: half their screen is plunger until they mash E
     reel: 22,                 // hit a wall: yank YOU to it
   },
   blower: {
@@ -73,6 +74,16 @@ export const WEAPONS = {
   sticky: {
     id: 'sticky', idx: 10, name: 'Sticky Note Pistol', kind: 'hitscan',
     damage: 9, range: 60, cooldown: 15,    // weak, but plasters notes over their screen
+  },
+  bucket: {
+    id: 'bucket', idx: 11, name: 'Bucket', kind: 'projectile',
+    speed: 19, gravity: 13, life: 3, radius: 0.3,
+    damage: 5, cooldown: 70,
+    blindTime: 8, blindPresses: 6,         // lands on their head: nearly black screen until they mash E off
+  },
+  rename: {
+    id: 'rename', idx: 12, name: 'Rename Ray', kind: 'hitscan',
+    damage: 0, range: 50, cooldown: 60,    // rewrites their name tag until they die. Press N to pick the name
   },
 };
 export const WEAPON_LIST = Object.values(WEAPONS).sort((a, b) => a.idx - b.idx);
@@ -146,7 +157,7 @@ export function ballDir(seq, yaw, pitch) {
 // What the mystery crate can give you. 'trap' = it explodes in your face.
 export const CRATE_LOOT = [
   ['chicken', 8], ['egg', 8], ['sniper', 4], ['plunger', 10], ['blower', 10], ['banana', 10],
-  ['magnet', 10], ['ball', 10], ['yeet', 8], ['sticky', 10], ['trap', 12],
+  ['magnet', 10], ['ball', 10], ['yeet', 8], ['sticky', 10], ['bucket', 9], ['rename', 6], ['trap', 12],
 ];
 
 // Chicken pellet directions for a given shot: deterministic per input seq.

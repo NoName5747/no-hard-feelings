@@ -30,17 +30,22 @@ export class Hud {
 
   setDebug(lines) { if (this.showDebug) this.debugEl.textContent = lines.join('\n'); }
 
-  showBoard(show, players, hostId, myId, scores) {
+  showBoard(show, players, hostId, myId, scores, looks) {
     this.board.classList.toggle('hidden', !show);
     if (!show) return;
-    const list = [...players.values()].map((p) => ({ p, s: scores.get(p.id) || [p.id, 0, 0, 0] }));
+    const list = [...players.values()].map((p) => ({ p, s: scores.get(p.id) || [p.id, 0, 0, 0, 0, 0] }));
     list.sort((a, b) => b.s[3] - a.s[3] || b.s[1] - a.s[1]);
     const rows = list.map(({ p, s }) => {
-      const tags = p.id === hostId ? ' 👑' : '';
+      const lk = looks?.get(p.id);
+      let tags = p.id === hostId ? ' 👑' : '';
+      if (lk?.underdog) tags += ' <small style="color:#ffb02e">UNDERDOG</small>';
+      if (lk?.nemesisOfMe) tags += ' <small style="color:#ff3b3b">☠ YOUR NEMESIS</small>';
+      const alias = lk?.alias ? ` <small style="opacity:.75">aka "${esc(lk.alias)}"</small>` : '';
       return `<tr class="${p.id === myId ? 'me' : ''}"><td><span class="dot" style="background:${p.color};display:inline-block"></span></td>` +
-        `<td>${esc(p.name)}${tags}</td><td>${s[3]}</td><td>${s[1]}</td><td>${s[2]}</td></tr>`;
+        `<td>${esc(p.name)}${alias}${tags}</td><td>${s[3]}</td><td>${s[1]}</td><td>${s[2]}</td><td>${s[4] ?? 0}</td><td>${s[5] ?? 0}</td></tr>`;
     });
-    this.board.innerHTML = `<h3>Victims online (${players.size})</h3><table><tr><th></th><th>NAME</th><th>POINTS</th><th>KILLS</th><th>DEATHS</th></tr>${rows.join('')}</table>`;
+    this.board.innerHTML = `<h3>Victims online (${players.size})</h3><table><tr><th></th><th>NAME</th><th>POINTS</th><th>KILLS</th><th>DEATHS</th><th>🎩 HATS</th><th>HUMILIATIONS</th></tr>${rows.join('')}</table>` +
+      `<div style="font-size:13px;opacity:.7;margin-top:6px">Points: kills, dunks and KICK ME kicks. Killing your nemesis counts double. Kill someone to steal their hats.</div>`;
   }
 
   showGameHud(on) {
@@ -133,10 +138,10 @@ export class Hud {
     setTimeout(() => d.remove(), 10000);
   }
 
-  openChat(onSend, onClose) {
+  openChat(onSend, onClose, prefill = '') {
     const box = this.chatbox;
     box.classList.remove('hidden');
-    box.value = '';
+    box.value = prefill;
     box.focus();
     const done = (send) => {
       box.removeEventListener('keydown', key);
@@ -152,6 +157,17 @@ export class Hud {
     };
     box.addEventListener('keydown', key);
   }
+
+  // Bucket / plunger over your face. kind: 'bucket' | 'plunger' | null
+  blind(kind, left) {
+    const el = $('blind');
+    if (kind !== this.blindKind) {
+      this.blindKind = kind;
+      el.className = kind ? kind + (kind === 'plunger' ? (Math.random() < 0.5 ? ' left' : ' right') : '') : '';
+    }
+    if (kind) el.querySelector('.mash').textContent = `MASH E TO GET THE ${kind.toUpperCase()} OFF!`;
+  }
+  kickMeNote(on) { $('signNote').style.display = on ? 'block' : 'none'; }
 
   // Sticky Note Pistol: a rude note slapped on your screen for a few seconds.
   stickyNote(seed) {

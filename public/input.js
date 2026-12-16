@@ -6,7 +6,7 @@ const KEYMAP = {
   ArrowUp: BTN.FORWARD, ArrowDown: BTN.BACK, ArrowLeft: BTN.LEFT, ArrowRight: BTN.RIGHT,
   Space: BTN.JUMP, ControlLeft: BTN.CROUCH, ControlRight: BTN.CROUCH, KeyC: BTN.CROUCH,
   ShiftLeft: BTN.SPRINT, ShiftRight: BTN.SPRINT,
-  KeyE: BTN.INTERACT, KeyF: BTN.MELEE, KeyQ: BTN.SWAP,
+  KeyE: BTN.INTERACT, KeyF: BTN.MELEE, KeyQ: BTN.SWAP, KeyR: BTN.DRAW,
   Digit1: BTN.EMOTE1, Digit2: BTN.EMOTE2, Digit3: BTN.EMOTE3, Digit4: BTN.EMOTE4,
 };
 

@@ -3,10 +3,10 @@
 A really stupid LAN party shooter for 2–8 friends. Bonk them, bully them, apologise later (optional).
 Everything runs in the browser. The host runs one Node.js process, and everybody else opens a URL.
 
-> **Status:** Milestone 4 of 7. Eleven stupid weapons (frying pan, rubber chicken shotgun, egg rockets, plunger,
-> leaf blower, banana peels, magnet, bouncy ball minigun, yeet cannon, sticky notes, one-shot sniper) on pedestals,
-> plus mystery crates. Three maps picked by the host: a small gym, a big backyard and a huge two-floor megastore.
-> A minimap, damage numbers, medkits, knockback, ragdolls and a slow-motion kill-cam. Bullying arrives in milestone 5.
+> **Status:** Milestone 5 of 7. Thirteen stupid weapons on pedestals and in mystery crates, three maps picked by the host
+> (a small gym, a big backyard and a huge two-floor megastore), and a full set of bullying tools: hat theft, KICK ME
+> signs, buckets on heads, dunking bodies into bins and toilets, marker mustaches, the Rename Ray, Nemesis and Revenge,
+> the Underdog and taunts. Plus a minimap, damage numbers, medkits, ragdolls and a slow-motion kill-cam.
 
 ---
 
@@ -52,11 +52,13 @@ The first player to join is the host (👑).
 | Tab (hold) | scoreboard |
 | V | toggle 3rd-person camera (admire yourself) |
 | Right click (hold) | look down the sniper scope |
-| E | pick up the weapon on a pedestal (replaces the one in your hands), or open a mystery crate |
+| E | pick up a pedestal weapon, open a mystery crate, stick a KICK ME sign on someone's back, pick up / throw / dunk a body, mash to get a bucket off your head |
+| R | draw on a dead player's face |
+| N | choose what your Rename Ray writes (opens the chat box with `/rename `) |
+| 1–4 | taunts: crouch spam, silly dance, slow clap, horn |
 | M | small / big minimap |
 | F3 | network debug overlay |
 | F7 | graphics quality: auto → pretty → normal → potato |
-| 1–4 | emotes (later milestones) |
 
 ## Maps
 
@@ -66,9 +68,9 @@ Everyone else sees which map is on.
 
 | Map | What's there |
 |---|---|
-| **Sweaty Gym** | Small and cramped. Bleachers, a ramp to a balcony (sniper pedestal on it), dodgeball nets. |
-| **Bargain Megastore** | Huge (120 × 90 m) and fully indoors: a giant store with two floors. Ground floor: a shelf maze, a warehouse with box stacks, a wall of TVs and the checkouts. Take the escalators or the bounce pad in the fountain atrium up to the offices, the bed department (the beds are trampolines), the food court and the sports department. Glass railings around the atrium. |
-| **Backyard Bonanza** | Big (about 100 × 80 m). A two-storey house with a roof terrace (climb the crates to the attic roof: sniper nest), a treehouse (take the pink bounce pad next to it: second sniper), a swimming pool (swim with Space; falling into it never hurts), hedges for cover, a shed and a giant garden gnome. The east side is an open cliff. Don't go east. |
+| **Sweaty Gym** | Small and cramped. Bleachers, a ramp to a balcony (sniper pedestal on it), dodgeball nets, two trash bins and a giant toilet for dunking. |
+| **Bargain Megastore** | Huge (120 × 90 m) and fully indoors: a giant store with two floors. Ground floor: a shelf maze, a warehouse with box stacks and a dumpster, a wall of TVs, the checkouts and two giant toilets from the bathroom showroom. Take the escalators or the bounce pad in the fountain atrium up to the offices, the bed department (the beds are trampolines), the food court and the sports department. Glass railings around the atrium. |
+| **Backyard Bonanza** | Big (about 100 × 80 m). A two-storey house with a roof terrace (climb the crates to the attic roof: sniper nest), a treehouse (take the pink bounce pad next to it: second sniper), a swimming pool (swim with Space; falling into it never hurts), hedges for cover, a shed, a giant garden gnome, a dumpster, trash bins and an outdoor toilet (don't ask). The east side is an open cliff. Don't go east. |
 
 **Bounce pads** (pink squares) launch you straight up.
 
@@ -95,13 +97,15 @@ When you hit someone, the damage pops up as a number above them (bigger number, 
 | **Frying Pan** (F) | Melee bonk, 34 damage. Hit someone **from behind** and they're knocked out instantly, with a BONK and a DING that everybody hears. |
 | **Rubber Chicken Shotgun** | 9 pellets, short range, huge knockback, screams every shot. It kicks you backwards too. Shoot the floor to shotgun-jump. |
 | **Egg Rocket Launcher** | Slow lobbed egg with a big splash. Victims get yolk all over their screen. It hurts you too (half damage), so you can egg-jump. |
-| **Plunger Launcher** | Fires a plunger on a rope. Hit a player and it yanks them toward you. Hit a wall and it reels **you** in, so it's also a grappling hook. |
+| **Plunger Launcher** | Fires a plunger on a rope. Hit a player and it yanks them toward you (hit them in the face and it sticks there: half their screen is plunger until they mash **E**). Hit a wall and it reels **you** in, so it's also a grappling hook. |
 | **Leaf Blower** | No damage at all. Blows people (and leaves) away. Perfect for pushing someone off the cliff, out of a window or into the pool. |
 | **Banana Peel Grenade** | Lobbed banana. It leaves a peel on the floor; whoever steps on it next goes sliding and spinning. Peels last 25 seconds, and yours can trip you too. |
 | **Magnet Gun** | The opposite of the blower: pulls people toward you. Drag them into your frying pan. |
 | **Bouncy Ball Minigun** | Sprays rubber balls that bounce off walls up to 4 times. Low damage each, very high fire rate. |
 | **Yeet Cannon** | A blast of air that launches whoever is in front of you very far and very high. Long cooldown, and it kicks you back. |
 | **Sticky Note Pistol** | Weak and fast. Every hit slaps a rude sticky note on the victim's screen for a few seconds. |
+| **Bucket** | Throw it at someone's head. Their screen goes almost black until they mash **E** to pull it off (or wait 8 seconds). |
+| **Rename Ray** (rare) | No damage. Whoever you hit gets a new name tag until they die. Press **N** to choose the name (16 characters max), or leave it empty for a random insult. One pedestal on the megastore's upper floor, or a lucky crate. |
 | **Long Boi 3000** (pedestal only) | Sniper. One hit kills, at any range. Hold **right click** to scope in (big zoom, slower mouse, slower walk); scoped shots go exactly where the dot is. Shots from the hip wobble. While scoped, everyone else sees a red laser and a lens glint coming from you. Slow to reload. Kill feed shows the distance, and NO-SCOPES get called out. |
 
 You have 100 HP (labelled "SELF-ESTEEM") and respawn 3 seconds after dying. A kill is worth 1 point.
@@ -110,6 +114,22 @@ If someone knocked you off within the last 5 seconds, they get the kill.
 
 **Ctrl+W warning:** Chrome won't let a web page block Ctrl+W, so crouch-walking forward could close the tab.
 The game asks "Leave site?" first. If you want to be safe, crouch with **C** instead.
+
+## Bullying (all in good fun)
+
+| What | How |
+|---|---|
+| **Hat theft** | Everyone starts with a random dumb hat. Kill someone and you steal their **whole** hat tower, so the leader is easy to spot from far away. Hats reset when the host changes the map. |
+| **KICK ME sign** | Sneak up behind someone and press **E**. The next person (not you) to hurt them gets **+1 point**. The victim sees a warning but can't take it off. |
+| **Dunking** | Walk up to a dead body and press **E** to pick it up (they stay dead a bit longer while you carry them, 8 s max). Press **E** next to a trash bin, dumpster or giant toilet to **DUNK** them: **+1 point**. Press **E** anywhere else to throw the body, and it still counts if it lands in a bin. |
+| **Marker** | Press **R** next to a dead body to draw on their face: mustache, unibrow, glasses, stubble, monocle or clown cheeks. It stays until the map changes. |
+| **Rename Ray** | See the weapons table. |
+| **Nemesis** | If the same player kills you 3 times, they become your **Nemesis**: you see them through walls with a red marker, and they're always on your minimap. Kill them back for **double points** and a big REVENGE banner. |
+| **Underdog** | The player alone in last place gets a crown, an UNDERDOG label and 35 % more knockback on everything they hit. |
+| **Taunts** | **1** crouch spam, **2** silly dance, **3** slow clap, **4** horn. Press **V** to admire your own. |
+
+Points: a kill is 1 (2 against your nemesis), a dunk is 1, kicking a KICK ME sign is 1. Tab shows points, kills, deaths, hats
+and humiliations (dunks, kicks, drawings, renames and buckets you dished out).
 
 ## Pain & suffering
 
@@ -203,6 +223,6 @@ To remove it later: `sudo ufw delete allow 3000/tcp`.
 2. ✅ Frying pan + 2 weapons, health, death, respawn, kill feed
 3. ✅ Ragdolls, knockback, kill-cam, sad trombone
 4. ✅ All the dumb weapons + pedestals + mystery crate
-5. Bullying mechanics, hat towers, Nemesis
+5. ✅ Bullying mechanics, hat towers, Nemesis
 6. Random events + office and rooftop maps
 7. Lobby, game modes, awards screen, polish

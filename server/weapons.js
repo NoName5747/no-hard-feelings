@@ -54,7 +54,8 @@ export class WeaponSystem {
     else if (res.fire === 'sniper') this.sniper(p, inp);
     else if (res.fire === 'sticky') this.sticky(p, inp);
     else if (res.fire === 'blower' || res.fire === 'magnet' || res.fire === 'yeet') this.cone(p, inp, WEAPONS[res.fire]);
-    else if (res.fire === 'plunger' || res.fire === 'banana' || res.fire === 'ball') this.launch(p, inp, res.fire);
+    else if (res.fire === 'plunger' || res.fire === 'banana' || res.fire === 'ball' || res.fire === 'bucket') this.launch(p, inp, res.fire);
+    else if (res.fire === 'rename') this.renameRay(p, inp);
   }
 
   // Sticky Note Pistol: weak single shot; the victim's screen gets a note slapped on it.
@@ -71,6 +72,23 @@ export class WeaponSystem {
     const end = v3(o.x + d.x * best, o.y + d.y * best, o.z + d.z * best);
     this.g.event({ k: EV.SHOT, id: p.id, w: 'sticky', o: P(o), e: [P(end)] });
     if (victim) this.g.damage(victim.p, p, w.damage, 'sticky', { point: end, note: Math.floor(Math.random() * 1000) });
+  }
+
+  // Rename Ray: harmless, but their name tag says whatever you typed (N) until they die.
+  renameRay(p, inp) {
+    const w = WEAPONS.rename;
+    const o = this.eye(p.st);
+    const d = aimDir(inp.yaw, inp.pitch);
+    let best = Math.min(w.range, worldRayDist(this.g.R, this.g.world, o, d, w.range));
+    let victim = null;
+    for (const t of this.targets(p, inp)) {
+      if (t.p.dead) continue;
+      const hitT = rayCapsule(o, d, t.seg[0], t.seg[1], PLAYER.radius + 0.1);
+      if (hitT >= 0 && hitT < best) { best = hitT; victim = t; }
+    }
+    const end = v3(o.x + d.x * best, o.y + d.y * best, o.z + d.z * best);
+    this.g.event({ k: EV.SHOT, id: p.id, w: 'rename', o: P(o), e: [P(end)] });
+    if (victim) this.g.bully.rename(victim.p, p);
   }
 
   // Cone weapons: leaf blower (push), magnet (pull), yeet cannon (one huge push).
@@ -112,7 +130,7 @@ export class WeaponSystem {
       const mine = this.projectiles.filter((q) => q.owner === p.id && q.w === 'ball');
       if (mine.length >= 24) this.projectiles.splice(this.projectiles.indexOf(mine[0]), 1);
     }
-    const up = id === 'banana' ? 4 : id === 'plunger' ? 1 : 0.5;
+    const up = id === 'banana' ? 4 : id === 'bucket' ? 3 : id === 'plunger' ? 1 : 0.5;
     this.projectiles.push({
       id: this.nextProjId++, w: id, owner: p.id, age: 0, bounces: 0,
       x: o.x + f.x * s, y: o.y + f.y * s - 0.1, z: o.z + f.z * s,
@@ -133,6 +151,8 @@ export class WeaponSystem {
         const d = norm(v3(tgt.x - victim.st.x, 0, tgt.z - victim.st.z));
         this.g.damage(victim, owner, w.damage, 'plunger', { point: c, knock: v3(d.x * w.pull, 5, d.z * w.pull) });
         this.g.event({ k: EV.PLUNGE, id: pr.owner, p: P(c), v: victim.id });
+        // ...and it sticks to their face if it hit them up top
+        if (c.y > victim.st.y + 0.2) this.g.bully.blind(victim, owner, 'plunger');
       } else {
         // reel yourself to the wall
         if (owner && !owner.dead) {
@@ -152,6 +172,14 @@ export class WeaponSystem {
       const from = v3(c.x - (n ? 0 : 0), c.y + 0.3, c.z);
       const down = worldRayDist(this.g.R, this.g.world, from, v3(0, -1, 0), 30);
       if (down < 30) this.g.addPeel(from.x, from.y - down, from.z, pr.owner);
+      return true;
+    }
+    if (pr.w === 'bucket') {
+      if (victim) {
+        const d = norm(v3(pr.vx, 0, pr.vz));
+        this.g.damage(victim, owner, w.damage, 'bucket', { point: c, knock: v3(d.x * 2, 1, d.z * 2) });
+        this.g.bully.blind(victim, owner, 'bucket');
+      } else this.g.event({ k: EV.BOOM, id: pr.owner, p: P(c), r: 0, w: 'bucket' });   // clang on the floor
       return true;
     }
     if (pr.w === 'ball') {

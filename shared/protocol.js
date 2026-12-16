@@ -1,7 +1,7 @@
 // Every message that crosses the wire is defined here. Messages are JSON
 // objects with a short `t` (type) field. Keep it boring and greppable.
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 // Client -> Server
 export const C2S = {
@@ -10,6 +10,7 @@ export const C2S = {
   PING: 'ping',       // { c: clientTimeMs }
   CHAT: 'chat',       // { m: text }
   SET_MAP: 'setmap',  // { map }   host only: switch map (resets the round)
+  RENAME: 'rename',   // { n }   what your Rename Ray writes on people's name tags
 };
 
 // Server -> Client
@@ -23,12 +24,21 @@ export const S2C = {
   NOTICE: 'notice',   // { m }  (server text, e.g. "lobby full")
   HOST: 'host',       // { id }  host changed
   EVENTS: 'ev',       // { e: [event...] }  gameplay events from one server tick (see EV)
-  SCORES: 'scores',   // { s: [[id, kills, deaths, points], ...] }
+  SCORES: 'scores',   // { s: [[id, kills, deaths, points, hats, humiliations], ...] }
   MAP: 'map',         // { map, peds }  the host switched maps: rebuild everything
   PEDS: 'peds',       // { peds: [0|1...] }  which weapon pedestals currently hold a weapon
   KITS: 'kits',       // { kits: [0|1...] }  which medkits are currently there
   CRATES: 'crates',   // { crates: [0|1...] }  which mystery crates are currently there
   HAZ: 'haz',         // { h: [[id, x, y, z], ...] }  banana peels lying on the floor
+  LOOKS: 'looks',     // { l: [[id, hats[], marks[], alias, lookFlags, nemesisId], ...] }  see LF
+};
+
+// Per-player look flags inside S2C.LOOKS
+export const LF = {
+  SIGN: 1 << 0,       // wearing a KICK ME sign
+  BUCKET: 1 << 1,     // bucket on the head (nearly blind)
+  PLUNGER: 1 << 2,    // plunger stuck on the face (half blind)
+  UNDERDOG: 1 << 3,   // last place: bigger knockback and a crown
 };
 
 // Gameplay event kinds inside S2C.EVENTS. Positions are [x,y,z].
@@ -44,6 +54,20 @@ export const EV = {
   PLUNGE: 'plunge',   // { id, p, v? }                 id's plunger stuck at p (to player v, or a wall)
   SLIP: 'slip',       // { id, p, by }                 id slipped on a banana peel (thrown by `by`)
   CRATE: 'crate',     // { id, i, w }                  id opened crate i and got w (or 'trap')
+  SIGN: 'sign',       // { a, v }                      a slapped a KICK ME sign on v's back
+  KICKED: 'kicked',   // { a, v }                      a kicked v (who wore a sign): bonus point
+  BLIND: 'blind',     // { a, v, b }                   v got a bucket (b='bucket') or plunger (b='plunger') on the head
+  UNBLIND: 'unblind', // { v, b }                      v shook it off
+  CARRY: 'carry',     // { a, v, r }                   a picked up v's body. r = seconds until v respawns
+  DROP: 'drop',       // { a, v, thrown }              a let go of v's body (or threw it)
+  DUNK: 'dunk',       // { a, v, i, r }                a dunked v into bin i. r = seconds until v respawns
+  DRAW: 'draw',       // { a, v, m }                   a drew mark m on v's face
+  RENAMED: 'renamed', // { a, v, n }                   a's Rename Ray renamed v to n (for one life)
+  NEMESIS: 'nemesis', // { a, v }                      a killed v 3 times: a is now v's nemesis
+  REVENGE: 'revenge', // { a, v }                      a killed their nemesis v: double points
+  HATS: 'hats',       // { a, v, n }                   a stole n hats from v
+  UNDERDOG: 'underdog', // { id }                      id is the new underdog (last place)
+  EMOTE: 'emote',     // { id, e }                     taunt 1..4
 };
 
 // Input button bitmask
@@ -64,6 +88,7 @@ export const BTN = {
   EMOTE2: 1 << 13,
   EMOTE3: 1 << 14,
   EMOTE4: 1 << 15,
+  DRAW: 1 << 16,       // R: draw on a corpse's face
 };
 
 // Player state flags (in snapshots)
@@ -74,6 +99,7 @@ export const PF = {
   RAGDOLL: 1 << 3,     // flopping around, no control (currently unused: only dead bodies ragdoll)
   SCOPED: 1 << 4,      // looking down a sniper scope (slow walk)
   BOUNCE: 1 << 5,      // launched by a bounce pad: the next landing doesn't hurt
+  CARRIED: 1 << 6,     // this corpse is being carried around by someone
 };
 
 // Snapshot player state layout (array for compactness):

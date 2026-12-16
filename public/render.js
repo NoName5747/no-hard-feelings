@@ -1,7 +1,8 @@
 // three.js scene: the map, the dumb-looking players and the camera.
 import * as THREE from 'three';
 import { PLAYER } from '/shared/constants.js';
-import { PF } from '/shared/protocol.js';
+import { PF, LF } from '/shared/protocol.js';
+import { makeHatStack, makeMark, makeKickMeSign, makeBucket, makeFacePlunger, makeCrown, makeUnderdogLabel, makeNemesisLabel, makeHorn, makeHands, HEAD_TOP } from './looks.js';
 
 export class Renderer {
   constructor(container) {
@@ -297,6 +298,12 @@ function makeProjectileMesh(wIdx, id) {
     cup.rotation.x = -Math.PI / 2; cup.position.z = -0.12;
     m.add(stick, cup);
     m.userData.kind = 'plunger';
+  } else if (wIdx === 11) { // bucket
+    m = new THREE.Group();
+    m.add(new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.24, 0.45, 14, 1, true), new THREE.MeshLambertMaterial({ color: 0x8f98a3, side: THREE.DoubleSide })));
+    const bottom = new THREE.Mesh(new THREE.CircleGeometry(0.24, 14), new THREE.MeshLambertMaterial({ color: 0x8f98a3, side: THREE.DoubleSide }));
+    bottom.rotation.x = Math.PI / 2; bottom.position.y = -0.225;
+    m.add(bottom);
   } else if (wIdx === 6) { // banana grenade
     m = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.06, 8, 14, Math.PI * 0.9), mats.yellow);
   } else if (wIdx === 8) { // bouncy ball
@@ -426,6 +433,24 @@ export function makeWeaponModel(id) {
     const grip = mesh(new THREE.BoxGeometry(0.07, 0.18, 0.08), mats.black, 0, -0.16, 0.1);
     g.add(barrel, ring, back, grip);
     g.userData.muzzle = new THREE.Vector3(0, 0, -0.6);
+  } else if (id === 'bucket') {
+    const mat = new THREE.MeshLambertMaterial({ color: 0x8f98a3, side: THREE.DoubleSide });
+    const b = mesh(new THREE.CylinderGeometry(0.17, 0.12, 0.26, 14, 1, true), mat, 0, 0.02, -0.15);
+    const bottom = mesh(new THREE.CircleGeometry(0.12, 14), mat, 0, -0.11, -0.15);
+    bottom.rotation.x = Math.PI / 2;
+    const handle = mesh(new THREE.TorusGeometry(0.17, 0.01, 4, 16, Math.PI), mats.black, 0, 0.15, -0.15);
+    g.add(b, bottom, handle);
+    g.userData.muzzle = new THREE.Vector3(0, 0.1, -0.3);
+  } else if (id === 'rename') {
+    const body = mesh(new THREE.BoxGeometry(0.1, 0.12, 0.3), M(0x2ad4c4), 0, 0, -0.08);
+    const coil = mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.14, 10), mats.yellow, 0, 0, -0.26);
+    coil.rotation.x = Math.PI / 2;
+    const tip = mesh(new THREE.SphereGeometry(0.055, 10, 8), new THREE.MeshBasicMaterial({ color: 0x7dff5a }), 0, 0, -0.35);
+    const grip = mesh(new THREE.BoxGeometry(0.07, 0.17, 0.08), mats.black, 0, -0.12, 0.04);
+    grip.rotation.x = 0.25;
+    const sticker = mesh(new THREE.BoxGeometry(0.105, 0.06, 0.12), mats.white, 0, 0.035, -0.06);
+    g.add(body, coil, tip, grip, sticker);
+    g.userData.muzzle = new THREE.Vector3(0, 0, -0.38);
   } else if (id === 'sticky') {
     const body = mesh(new THREE.BoxGeometry(0.08, 0.1, 0.28), mats.pink, 0, 0, -0.08);
     const grip = mesh(new THREE.BoxGeometry(0.07, 0.17, 0.08), mats.pink, 0, -0.12, 0.05);
@@ -548,7 +573,7 @@ class ViewModel {
     this.holder = new THREE.Group();
     this.root.add(this.holder);
     this.models = {};
-    for (const id of ['chicken', 'egg', 'sniper', 'plunger', 'blower', 'banana', 'magnet', 'ball', 'yeet', 'sticky']) {
+    for (const id of ['chicken', 'egg', 'sniper', 'plunger', 'blower', 'banana', 'magnet', 'ball', 'yeet', 'sticky', 'bucket', 'rename']) {
       const m = makeWeaponModel(id);
       m.visible = false;
       this.holder.add(m);
@@ -567,7 +592,7 @@ class ViewModel {
     for (const [k, m] of Object.entries(this.models)) m.visible = k === id;
   }
   fire(id) {
-    this.kick = { chicken: 1, sniper: 1.3, yeet: 1.6, blower: 0.15, magnet: 0.1, ball: 0.25, sticky: 0.4 }[id] ?? 0.7;
+    this.kick = { chicken: 1, sniper: 1.3, yeet: 1.6, blower: 0.15, magnet: 0.1, ball: 0.25, sticky: 0.4, rename: 0.5, bucket: 1.1 }[id] ?? 0.7;
     if (id === 'egg') this.eggReload = 0;
   }
   melee() { this.swing = 0; }
@@ -651,9 +676,22 @@ class Avatar {
     mouth.rotation.z = Math.PI;
     this.face.add(mouth);
 
+    this.name = info.name;
+    this.color = info.color;
     this.tag = makeNameTag(info.name, info.color);
-    this.tag.position.y = PLAYER.halfHeight + PLAYER.radius + 0.45;
+    this.tagY = PLAYER.halfHeight + PLAYER.radius + 0.45;
+    this.tag.position.y = this.tagY;
     this.root.add(this.tag);
+
+    // bullying decorations: hat tower, doodles, signs, buckets...
+    this.deco = new THREE.Group();          // sits on top of the head, follows squash & ragdoll
+    this.deco.position.y = HEAD_TOP - 0.08;
+    this.body.add(this.deco);
+    this.marks = new THREE.Group();
+    this.face.add(this.marks);
+    this.lookKey = '';
+    this.alias = '';
+    this.emoteN = 0; this.emoteT = 0;
 
     this.weaponId = null;
     this.weapon = null;
@@ -726,16 +764,77 @@ class Avatar {
   }
 
   setName(name, color) {
+    const vis = this.tag.visible;
     this.root.remove(this.tag);
     this.tag.material.map.dispose();
     this.tag = makeNameTag(name, color);
-    this.tag.position.y = PLAYER.halfHeight + PLAYER.radius + 0.45;
+    this.tag.position.y = this.tagY;
+    this.tag.visible = vis;
     this.root.add(this.tag);
+  }
+
+  /** look: { hats:[types], marks:[types], alias, flags (LF), nemesis: bool (they're MY nemesis) } */
+  setLooks(look) {
+    const key = JSON.stringify(look);
+    if (key === this.lookKey) return;
+    this.lookKey = key;
+    // hats (+ bucket underneath, + underdog crown on top)
+    for (const c of [...this.deco.children]) this.deco.remove(c);
+    let y = 0;
+    if (look.flags & LF.BUCKET) {
+      const b = makeBucket();
+      b.position.y = 0.1;
+      this.deco.add(b);
+      y += 0.42;
+    }
+    const stack = makeHatStack(look.hats || []);
+    stack.position.y = y;
+    this.deco.add(stack);
+    this.hatStack = stack;
+    y += stack.userData.h;
+    if (look.flags & LF.UNDERDOG) {
+      const c = makeCrown();
+      c.position.y = y;
+      this.deco.add(c);
+      y += c.userData.h;
+    }
+    this.towerH = y;
+    // doodles on the face
+    for (const c of [...this.marks.children]) this.marks.remove(c);
+    for (const m of look.marks || []) this.marks.add(makeMark(m));
+    if (look.flags & LF.PLUNGER) this.marks.add(makeFacePlunger());
+    // KICK ME sign on the back
+    if ((look.flags & LF.SIGN) && !this.sign) { this.sign = makeKickMeSign(); this.body.add(this.sign); }
+    else if (!(look.flags & LF.SIGN) && this.sign) { this.body.remove(this.sign); this.sign = null; }
+    // name tag: renamed people get the new name (in quotes, so it's obvious)
+    this.tagY = HEAD_TOP - 0.08 + y + 0.4;
+    if ((look.alias || '') !== this.alias) {
+      this.alias = look.alias || '';
+      this.setName(this.alias ? `"${this.alias}"` : this.name, this.color);
+    }
+    this.tag.position.y = this.tagY;
+    // floating labels
+    if ((look.flags & LF.UNDERDOG) && !this.udLabel) { this.udLabel = makeUnderdogLabel(); this.root.add(this.udLabel); }
+    else if (!(look.flags & LF.UNDERDOG) && this.udLabel) { this.root.remove(this.udLabel); this.udLabel = null; }
+    if (look.nemesis && !this.nemLabel) { this.nemLabel = makeNemesisLabel(); this.root.add(this.nemLabel); }
+    else if (!look.nemesis && this.nemLabel) { this.root.remove(this.nemLabel); this.nemLabel = null; }
+    let ly = this.tagY + 0.32;
+    if (this.udLabel) { this.udLabel.position.y = ly; ly += 0.3; }
+    if (this.nemLabel) this.nemLabel.position.y = ly;
+  }
+
+  // taunts: 1 crouch-spam, 2 dance, 3 slow clap, 4 horn
+  emote(n) {
+    this.emoteN = n;
+    this.emoteT = [0, 1.6, 2.4, 2.4, 1.0][n] || 1;
+    if (n === 3 && !this.hands) { this.hands = makeHands(this.mat); this.face.add(this.hands); }
+    if (n === 4 && !this.horn) { this.horn = makeHorn(); this.horn.position.set(0.2, -0.2, -0.55); this.face.add(this.horn); }
   }
 
   setLocalVisible(v) {
     this.body.visible = v;
     this.tag.visible = v && !this.isLocal;
+    if (this.udLabel) this.udLabel.visible = v && !this.isLocal;
     for (const l of this.limbs) l.visible = v && !!this.rag;
   }
 
@@ -751,6 +850,8 @@ class Avatar {
     this.dizzy.visible = flopping;
     if (flopping) this.dizzy.rotation.y += dt * 4;
     this.tag.visible = !this.isLocal && !dead && this.body.visible;
+    if (this.udLabel) this.udLabel.visible = this.tag.visible;
+    if (this.nemLabel) this.nemLabel.visible = !this.isLocal && !dead && this.root.visible;
 
     if (this.rag) {
       // the physics ragdoll drives everything
@@ -771,6 +872,8 @@ class Avatar {
       this.dizzy.position.set(0, PLAYER.halfHeight + PLAYER.radius + 0.2, 0);
       if (this.weapon) this.weapon.visible = false;
       this.handPan.visible = false;
+      if (this.hands) this.hands.visible = false;
+      if (this.horn) this.horn.visible = false;
       const lv = this.rag.torso.linvel();
       this.wobblePupils({ x: lv.x, y: lv.y, z: lv.z }, 0, dt);
       return;
@@ -807,8 +910,47 @@ class Avatar {
       _q.setFromEuler(_e.set(0, yaw, 0, 'YXZ'));
       this.body.quaternion.slerpQuaternions(this.lastRagQuat, _q, k * k * (3 - 2 * k));
     }
-
+    this.updateEmote(dt);
+    this.updateDeco(vel, dt);
     this.wobblePupils(vel, yaw, dt);
+  }
+
+  updateEmote(dt) {
+    if (this.hands) this.hands.visible = false;
+    if (this.horn) this.horn.visible = false;
+    if (this.emoteT <= 0) return;
+    this.emoteT = Math.max(0, this.emoteT - dt);
+    const t = this.emoteT;
+    if (this.emoteN === 1) {           // crouch spam
+      const d = (Math.sin(t * 22) + 1) / 2;
+      this.body.scale.y *= 1 - d * 0.3;
+      this.body.position.y -= d * 0.28;
+    } else if (this.emoteN === 2) {    // a deeply silly dance
+      this.body.rotation.y += t * 9;
+      this.body.rotation.z = Math.sin(t * 14) * 0.25;
+      this.body.position.y += Math.abs(Math.sin(t * 9)) * 0.3;
+    } else if (this.emoteN === 3) {    // slow... clap
+      this.hands.visible = this.body.visible;
+      const c = Math.pow(Math.abs(Math.cos(t * Math.PI / 0.6)), 6);
+      this.hands.getObjectByName('l').position.x = -0.05 - (1 - c) * 0.2;
+      this.hands.getObjectByName('r').position.x = 0.05 + (1 - c) * 0.2;
+    } else if (this.emoteN === 4) {    // honk
+      this.horn.visible = this.body.visible;
+      const sq = 1 - Math.abs(Math.sin(t * 9)) * 0.45;
+      this.horn.getObjectByName('bulb').scale.set(1 / sq, sq, 1 / sq);
+    }
+  }
+
+  updateDeco(vel, dt) {
+    // hat towers sway when you move, and propellers spin
+    if (this.hatStack) {
+      const n = this.hatStack.children.length;
+      const sway = Math.min(0.25, 0.012 * n);
+      this.hatStack.rotation.x = Math.max(-sway, Math.min(sway, -this.lastVel.z * 0.004 * n));
+      this.hatStack.rotation.z = Math.max(-sway, Math.min(sway, this.lastVel.x * 0.004 * n));
+      this.propT = (this.propT || 0) + dt * (6 + Math.hypot(vel.x, vel.z) * 3);
+      for (const h of this.hatStack.children) { const pr = h.getObjectByName('prop'); if (pr) pr.rotation.y = this.propT; }
+    }
   }
 
   wobblePupils(vel, yaw, dt) {

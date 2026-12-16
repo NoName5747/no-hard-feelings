@@ -331,6 +331,99 @@ export const sfx = {
     env(g, t, 0.005, 0.08, 0.1);
     o.connect(g).connect(master); o.start(t); o.stop(t + 0.15);
   },
+  // ---------- bullying ----------
+  clang(vol = 1) {     // bucket on a head (or the floor)
+    if (!ctx) return;
+    partials([[520, 0.3, 1], [1310, 0.18, 0.7], [2090, 0.1, 0.5], [3120, 0.06, 0.3]], ctx.currentTime, vol, 0.6, 'triangle');
+  },
+  slap(vol = 1) {      // KICK ME sign slapped on
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const n = noise(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    f.type = 'highpass'; f.frequency.value = 1500;
+    env(g, t, 0.002, 0.6 * vol, 0.07);
+    n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + 0.1);
+  },
+  squeak(vol = 1) {    // permanent marker on a face
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'square';
+      const s = t + i * 0.09;
+      o.frequency.setValueAtTime(1800 + i * 300, s); o.frequency.linearRampToValueAtTime(2600 - i * 200, s + 0.07);
+      env(g, s, 0.005, 0.05 * vol, 0.07);
+      o.connect(g).connect(master); o.start(s); o.stop(s + 0.09);
+    }
+  },
+  flush(vol = 1) {     // toilet dunk
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const n = noise(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    f.type = 'bandpass'; f.Q.value = 1.5;
+    f.frequency.setValueAtTime(400, t); f.frequency.exponentialRampToValueAtTime(1600, t + 0.4); f.frequency.exponentialRampToValueAtTime(250, t + 1.4);
+    env(g, t, 0.08, 0.5 * vol, 1.4);
+    n.loop = true; n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + 1.6);
+  },
+  trash(vol = 1) {     // bin/dumpster dunk: lid crash
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    partials([[180, 0.5, 1], [410, 0.3, 0.7], [900, 0.15, 0.5]], t, vol, 0.5, 'square');
+    const n = noise(), g = ctx.createGain();
+    env(g, t, 0.003, 0.4 * vol, 0.3);
+    n.connect(g).connect(master); n.start(t); n.stop(t + 0.35);
+  },
+  clap(vol = 1) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const n = noise(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    f.type = 'bandpass'; f.frequency.value = 1200; f.Q.value = 0.8;
+    env(g, t, 0.001, 0.7 * vol, 0.09);
+    n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + 0.12);
+  },
+  // tiny triumphant tune: REVENGE
+  fanfare(vol = 1) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    [[392, 0], [523, 0.12], [659, 0.24], [784, 0.36], [659, 0.52], [784, 0.62]].forEach(([f, d]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'square'; o.frequency.value = f;
+      env(g, t + d, 0.01, 0.12 * vol, d > 0.5 ? 0.45 : 0.12);
+      o.connect(g).connect(master); o.start(t + d); o.stop(t + d + 0.6);
+    });
+  },
+  // ominous: you have a NEMESIS now
+  sting(vol = 1) {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    [[220, 0], [207, 0.25], [196, 0.5], [185, 0.75]].forEach(([f, d]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sawtooth'; o.frequency.value = f;
+      env(g, t + d, 0.02, 0.1 * vol, 0.3);
+      o.connect(g).connect(master); o.start(t + d); o.stop(t + d + 0.35);
+    });
+  },
+  dance(vol = 1) {     // 2 bars of something extremely catchy
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const notes = [523, 659, 784, 659, 587, 698, 880, 698, 523, 659, 784, 1046];
+    notes.forEach((f, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'triangle'; o.frequency.value = f;
+      const s = t + i * 0.18;
+      env(g, s, 0.01, 0.12 * vol, 0.14);
+      o.connect(g).connect(master); o.start(s); o.stop(s + 0.18);
+    });
+  },
+  zap(vol = 1) {       // rename ray
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(1600, t); o.frequency.exponentialRampToValueAtTime(200, t + 0.25);
+    env(g, t, 0.005, 0.15 * vol, 0.25);
+    o.connect(g).connect(master); o.start(t); o.stop(t + 0.3);
+  },
   // clown-car honk: two detuned saws through a bandpass
   honk(vol = 1) {
     if (!ctx) return;

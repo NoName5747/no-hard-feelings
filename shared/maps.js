@@ -6,8 +6,43 @@
 // tags: 'floor', 'net', 'bin', 'water' (non-solid swimmable volume), 'bounce' (pad, v = launch speed)
 // map.pedestals: [{ p:[x, topY, z], w: weaponId, respawn: seconds }]
 // map.medkits:   [{ p:[x, floorY, z] }]  walk over one to heal 50
+// map.bins:      dunk targets, see dunker()
 
 const B = (x, y, z, w, h, d, c, extra = {}) => ({ p: [x, y, z], s: [w, h, d], c, ...extra });
+
+// Something to dunk bodies into: a hollow box (4 walls + a floor), open at the top.
+// kind: 'bin' | 'dumpster' | 'toilet'. tank: which side the toilet tank goes ('n','s','e','w').
+// Adds the boxes and returns { kind, p:[x, floorY, z], hw, hd, top } (interior half-sizes).
+const BINS = {
+  bin: { w: 1.3, h: 1.2, d: 1.3, t: 0.1, c: '#3f9b3f', rim: '#2b6e2b' },
+  dumpster: { w: 2.8, h: 1.5, d: 1.7, t: 0.12, c: '#2f7a5f', rim: '#1d4f3d' },
+  toilet: { w: 1.4, h: 0.85, d: 1.6, t: 0.1, c: '#e4edf5', rim: '#9fb4c8' },
+};
+function dunker(boxes, kind, x, y, z, tank = 'n') {
+  const k = BINS[kind];
+  const { w, h, d, t } = k;
+  const tag = { tag: 'bin' };
+  boxes.push(B(x, y + 0.075, z, w, 0.15, d, k.rim, tag));                         // floor
+  boxes.push(B(x - w / 2 + t / 2, y + h / 2, z, t, h, d, k.c, tag));                // west wall
+  boxes.push(B(x + w / 2 - t / 2, y + h / 2, z, t, h, d, k.c, tag));                // east wall
+  boxes.push(B(x, y + h / 2, z - d / 2 + t / 2, w - 2 * t, h, t, k.c, tag));        // north wall
+  boxes.push(B(x, y + h / 2, z + d / 2 - t / 2, w - 2 * t, h, t, k.c, tag));        // south wall
+  if (kind === 'bin') boxes.push(B(x, y + h + 0.04, z, w + 0.1, 0.08, d + 0.1, k.rim, { solid: false }));
+  if (kind === 'dumpster') boxes.push(B(x, y + h + 0.3, z - d / 2 - 0.05, w, 0.7, 0.1, k.rim, { r: [-0.5, 0, 0] }));  // lid, flipped open
+  if (kind === 'toilet') {
+    // a big tank behind the bowl and a lid flipped up: comically large toilet
+    const o = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }[tank];
+    const along = o[0] !== 0;
+    const tw = along ? 0.45 : w, td = along ? d : 0.45;
+    const tx = x + o[0] * (w / 2 + 0.225), tz = z + o[1] * (d / 2 + 0.225);
+    boxes.push(B(tx, y + 0.8, tz, tw, 1.6, td, '#ffffff'));
+    boxes.push(B(tx, y + 1.65, tz, tw + 0.1, 0.1, td + 0.1, '#dcdcdc'));
+    boxes.push(B(x + o[0] * (w / 2 - 0.02), y + h + 0.7, z + o[1] * (d / 2 - 0.02), along ? 0.08 : w, 1.4, along ? d : 0.08, '#e8e8e8'));  // lid up
+    boxes.push(B(x, y + 0.5, z, w - 2 * t, 0.04, d - 2 * t, '#2f8fe8', { solid: false }));  // water. You'll be in it soon
+    boxes.push(B(x, y + 0.01, z, w + 0.9, 0.02, d + 0.9, '#9fd4ff', { solid: false }));  // suspicious puddle
+  }
+  return { kind, p: [x, y, z], hw: w / 2 - t, hd: d / 2 - t, top: y + h };
+}
 
 function gym() {
   const boxes = [];
@@ -40,9 +75,12 @@ function gym() {
   // dodgeball nets (thin, solid so you can hide behind them)
   boxes.push(B(4, 1.2, 8, 6, 2.4, 0.1, '#222222', { tag: 'net' }));
   boxes.push(B(4, 1.2, -5, 0.1, 2.4, 5, '#222222', { tag: 'net' }));
-  // trash bins (future dunk targets)
-  boxes.push(B(-15.5, 0.6, 10.5, 1.2, 1.2, 1.2, '#3f9b3f', { tag: 'bin' }));
-  boxes.push(B(15.5, 0.6, 10.5, 1.2, 1.2, 1.2, '#3f9b3f', { tag: 'bin' }));
+  // dunk targets: trash bins and a giant toilet by the bleachers
+  const bins = [
+    dunker(boxes, 'bin', -15.5, 0, 10.5),
+    dunker(boxes, 'bin', 15.5, 0, 10.5),
+    dunker(boxes, 'toilet', -15.4, 0, -9.5, 'w'),
+  ];
   // some crates to bonk around
   boxes.push(B(8, 0.5, 2, 1, 1, 1, '#c9772e'));
   boxes.push(B(8.6, 0.5, 3.1, 1, 1, 1, '#c9772e'));
@@ -62,9 +100,11 @@ function gym() {
       { p: [-6, 1.8, 4], w: 'yeet', respawn: 25 },
       { p: [-12, 0, -4], w: 'banana', respawn: 20 },
       { p: [14, 0, -10], w: 'blower', respawn: 20 },
+      { p: [-12, 0, 8], w: 'bucket', respawn: 20 },
     ],
     medkits: [{ p: [-15, 0, 0] }, { p: [0, 0, 10.5] }],
     crates: [{ p: [6, 0, -9] }],
+    bins,
   };
 }
 
@@ -178,6 +218,12 @@ function backyard() {
   }
 
   const sp = (x, z, y = 0) => [x, y, z, Math.atan2(x, z)];   // facing the middle
+  const bins = [
+    dunker(boxes, 'dumpster', -20, 0, -34),
+    dunker(boxes, 'bin', -6, 0, 9),
+    dunker(boxes, 'bin', 8, 0, -10),
+    dunker(boxes, 'toilet', -44, 0, -30, 'w'),   // an outdoor toilet. Don't ask
+  ];
   return {
     id: 'backyard',
     name: 'Backyard Bonanza',
@@ -200,9 +246,11 @@ function backyard() {
       { p: [13, 0, 26], w: 'banana', respawn: 20 },
       { p: [24, 0, 6], w: 'yeet', respawn: 25 },
       { p: [-44, 0, 16], w: 'sticky', respawn: 15 },
+      { p: [-10, 0, -20], w: 'bucket', respawn: 20 },
     ],
     medkits: [{ p: [-2, 0, -3] }, { p: [38, 3.3, -26] }, { p: [-30, 0, 30] }, { p: [30, 0, -20] }],
     crates: [{ p: [0, 0, 32] }, { p: [30, 0, -28] }],
+    bins,
   };
 }
 
@@ -276,6 +324,15 @@ function megastore() {
   boxes.push(B(-35, 7.4, 6, 8, 2, 0.4, '#3a6fe0'));
   boxes.push(B(-52, 7.0, 0, 0.4, 1.2, 6, '#3a6fe0'));
 
+  const bins = [
+    dunker(boxes, 'bin', -20, 0, 20),
+    dunker(boxes, 'bin', 20, 0, -20),
+    dunker(boxes, 'dumpster', 46, 0, 36),
+    dunker(boxes, 'toilet', -10, 0, 10, 's'),    // the bathroom showroom spilled into the atrium
+    dunker(boxes, 'toilet', 10, 0, 10, 's'),
+    dunker(boxes, 'bin', -8, 6.4, 22),
+    dunker(boxes, 'bin', 8, 6.4, -22),
+  ];
   return {
     id: 'megastore',
     name: 'Bargain Megastore',
@@ -299,9 +356,12 @@ function megastore() {
       { p: [0, 0, -35], w: 'banana', respawn: 20 },
       { p: [0, 6.4, 35], w: 'yeet', respawn: 25 },
       { p: [-45, 0, -8], w: 'sticky', respawn: 15 },
+      { p: [0, 0, 30], w: 'bucket', respawn: 20 },
+      { p: [-40, 6.4, -10], w: 'rename', respawn: 60 },   // rare
     ],
     medkits: [{ p: [-50, 0, 5] }, { p: [50, 0, -5] }, { p: [-30, 6.4, -38] }, { p: [30, 6.4, 30] }],
     crates: [{ p: [-10, 0, -25] }, { p: [25, 6.4, 25] }],
+    bins,
   };
 }
 
@@ -315,6 +375,7 @@ function finish(m) {
   m.pedestals = m.pedestals || [];
   m.medkits = m.medkits || [];
   m.crates = m.crates || [];
+  m.bins = m.bins || [];
   return m;
 }
 

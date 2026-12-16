@@ -3,7 +3,7 @@
 // snapshot interpolation for everybody else.
 import RAPIER from 'rapier';
 import { DT, INTERP_DELAY_MS, NAME_MAX } from '/shared/constants.js';
-import { C2S, S2C, EV, PS, PR, PF, BTN, r4, sanitizeName } from '/shared/protocol.js';
+import { C2S, S2C, EV, PS, PR, PF, LF, BTN, r4, sanitizeName } from '/shared/protocol.js';
 import { MAPS } from '/shared/maps.js';
 import { buildMapColliders, makeController, makePlayerCollider, newMoveState, eyeHeight } from '/shared/movement.js';
 import { simulateInput, worldRayDist } from '/shared/sim.js';
@@ -17,6 +17,7 @@ import { Net } from './net.js';
 import { Input } from './input.js';
 import { Renderer, Pedestals, Medkits, Crates } from './render.js';
 import { Minimap } from './minimap.js';
+import { MARK_NAMES } from './looks.js';
 import { Hud } from './hud.js';
 import { initAudio, sfx, distVol } from './audio.js';
 
@@ -48,6 +49,7 @@ const game = {
   peds: [],             // pedestal has-weapon flags
   kits: [],             // medkit is-there flags
   crates: [],           // mystery crate is-there flags
+  looks: new Map(),     // id -> {hats, marks, alias, flags, nemesis, underdog, nemesisOfMe}
 };
 
 // ---------- local prediction state ----------
@@ -70,6 +72,9 @@ const me = {
   eye: 0.65,
   lastCorr: 0,
   corrCount: 0,
+  respawnAt: 0,                    // performance.now() when you come back (carrying/dunking changes it)
+  carrying: 0,                     // id of the body you're holding
+  nemesis: 0,                      // who keeps killing you
 };
 
 // ---------- menu ----------
@@ -118,12 +123,34 @@ input.keyHandlers.KeyT = () => {
   chatOpen = true;
   input.typing = true;
   input.buttons = 0;
-  hud.openChat((m) => net.send(C2S.CHAT, { m }), () => {
+  hud.openChat(sendChat, () => {
     chatOpen = false;
     input.typing = false;
     if (!input.locked) input.lock();
   });
 };
+// N: choose what your Rename Ray writes on people (opens the chat box with /rename)
+input.keyHandlers.KeyN = () => {
+  if (!game.joined || chatOpen) return;
+  chatOpen = true;
+  input.typing = true;
+  input.buttons = 0;
+  hud.openChat(sendChat, () => {
+    chatOpen = false;
+    input.typing = false;
+    if (!input.locked) input.lock();
+  }, '/rename ');
+};
+function sendChat(m) {
+  const r = /^\/rename\s*(.*)$/i.exec(m);
+  if (r) {
+    const n = sanitizeName(r[1], NAME_MAX);
+    net.send(C2S.RENAME, { n });
+    hud.toast(n ? `Your Rename Ray now writes "${n}"` : 'Your Rename Ray picks a random insult');
+    return;
+  }
+  net.send(C2S.CHAT, { m });
+}
 input.keyHandlers.KeyV = () => { renderer.thirdPerson = !renderer.thirdPerson; };
 input.keyHandlers.F3 = () => hud.toggleDebug();
 input.keyHandlers.KeyM = () => minimap.toggleSize();
@@ -135,7 +162,28 @@ input.keyHandlers.F7 = (e) => {
 };
 let boardOpen = false;
 input.keyHandlers.TabUp = (down) => { boardOpen = down && game.joined; refreshBoard(); };
-function refreshBoard() { hud.showBoard(boardOpen, game.players, game.hostId, game.myId, game.scores); }
+function refreshBoard() { hud.showBoard(boardOpen, game.players, game.hostId, game.myId, game.scores, game.looks); }
+
+// Hats, doodles, signs, buckets, aliases, nemesis + underdog for everyone.
+function applyLooks(rows) {
+  if (!rows) return;
+  game.looks.clear();
+  const mine = rows.find((r) => r[0] === game.myId);
+  me.nemesis = mine ? mine[5] : 0;
+  for (const [id, hats, marks, alias, flags, nemesis] of rows) {
+    game.looks.set(id, { hats, marks, alias, flags, nemesis, underdog: !!(flags & LF.UNDERDOG), nemesisOfMe: id === me.nemesis && id !== 0 });
+  }
+  for (const [id, av] of renderer.avatars) applyLook(id, av);
+  const lk = game.looks.get(game.myId);
+  hud.blind(lk && (lk.flags & LF.BUCKET) ? 'bucket' : lk && (lk.flags & LF.PLUNGER) ? 'plunger' : null);
+  hud.kickMeNote(!!(lk && lk.flags & LF.SIGN));
+  refreshBoard();
+}
+function applyLook(id, av) {
+  const lk = game.looks.get(id);
+  if (lk) av.setLooks({ hats: lk.hats, marks: lk.marks, alias: lk.alias, flags: lk.flags, nemesis: lk.nemesisOfMe });
+}
+const displayName = (id) => { const a = game.looks.get(id)?.alias; return a ? `"${a}"` : nameOf(id); };
 
 // ---------- network handlers ----------
 net.on(S2C.WELCOME, (m) => {
@@ -147,6 +195,7 @@ net.on(S2C.WELCOME, (m) => {
   renderer.setPeels(m.haz || []);
   updateMapPanel();
   for (const p of m.players) addPlayer(p);
+  applyLooks(m.looks);
   $('menu').classList.add('hidden');
   $('clickToPlay').classList.remove('hidden');
   hud.showGameHud(true);
@@ -172,6 +221,7 @@ net.on(S2C.PEDS, (m) => { game.peds = m.peds; pedestals.setState(m.peds); });
 net.on(S2C.KITS, (m) => { game.kits = m.kits; medkits.setState(m.kits); });
 net.on(S2C.CRATES, (m) => { game.crates = m.crates; crates.setState(m.crates); });
 net.on(S2C.HAZ, (m) => renderer.setPeels(m.h));
+net.on(S2C.LOOKS, (m) => applyLooks(m.l));
 net.on(S2C.HOST, (m) => {
   game.hostId = m.id;
   updateMapPanel();
@@ -207,7 +257,7 @@ function warmUpShaders() {
   fx.stars(far, 1); fx.feathers(far, { x: 0, z: 0 }, 1); fx.splat(far, 1); fx.tracer(far, [0, -199, 0]); fx.text(far, '!');
   renderer.setProjectile(-1, 2, 0, -200, 0);
   for (const w of WEAPON_LIST) { if (w.id !== 'pan') { renderer.vm.setWeapon(w.id); renderer.render(0, true); } }
-  for (const w of [2, 4, 6, 8]) renderer.setProjectile(-10 - w, w, 0, -200, 0);
+  for (const w of [2, 4, 6, 8, 11]) renderer.setProjectile(-10 - w, w, 0, -200, 0);
   fx.leaves(far, { x: 0, y: 0, z: 1 }, 1); fx.sparks(far, { x: 0, y: 0, z: 1 }, 1); fx.puff(far, 0.3);
   renderer.vm.pan.visible = true;
   renderer.renderer.compile(renderer.scene, renderer.camera);
@@ -217,7 +267,7 @@ function warmUpShaders() {
 
 function addPlayer(p) {
   game.players.set(p.id, p);
-  if (!renderer.avatars.has(p.id)) renderer.addAvatar(p, p.id === game.myId);
+  if (!renderer.avatars.has(p.id)) applyLook(p.id, renderer.addAvatar(p, p.id === game.myId));
 }
 
 // Host-only map picker on the pause (click to play) screen. Everyone else sees what's on.
@@ -307,7 +357,8 @@ function onSnapshot(m) {
   const old = { x: st.x, y: st.y, z: st.z };
   copyFromServer(st, e);
   col.setTranslation({ x: st.x, y: st.y, z: st.z });
-  for (const inp of me.pending) simulateInput(st, inp, simCtx);   // replay what the server hasn't seen yet
+  // replay what the server hasn't seen yet (unless someone is carrying your body around: then the server decides)
+  if (!(st.flags & PF.CARRIED)) for (const inp of me.pending) simulateInput(st, inp, simCtx);
   const dx = old.x - st.x, dy = old.y - st.y, dz = old.z - st.z;
   const err = Math.hypot(dx, dy, dz);
   me.lastCorr = err;
@@ -348,7 +399,9 @@ function localTick() {
   const wasGrounded = (st.flags & PF.GROUNDED) !== 0;
   const vyBefore = st.vy;
   me.prev = { x: st.x, y: st.y, z: st.z };
+  const carried = (st.flags & PF.CARRIED) !== 0;
   simulateInput(st, inp, simCtx, (res) => onLocalAction(res, inp));
+  if (carried) { st.x = me.prev.x; st.y = me.prev.y; st.z = me.prev.z; }
   if (st.impact === -1) sfx.boing(1);
   me.pending.push(inp);
   window.__nhfTrace?.(inp, st);
@@ -421,6 +474,13 @@ function onLocalAction(res, inp) {
     else if (id === 'banana') sfx.throwIt(0.8);
     else if (id === 'ball') sfx.boing(0.35);
     else if (id === 'yeet') { sfx.yeet(1); renderer.addShake(0.5); fx.puff(muzzle, 1.2); }
+    else if (id === 'bucket') sfx.throwIt(0.9);
+    else if (id === 'rename') {
+      sfx.zap(0.9);
+      const w = WEAPONS.rename;
+      const best = Math.min(w.range, worldRayDist(R, world, o, f, w.range));
+      fx.tracer(muzzle, [o.x + f.x * best, o.y + f.y * best, o.z + f.z * best], 0x7dff5a, 0.3);
+    }
     else if (id === 'sticky') {
       sfx.paper(0.9);
       const w = WEAPONS.sticky;
@@ -462,6 +522,7 @@ const FEED = {
   ball: ['{a} bounced {v} to death', '{v} was dribbled out of existence by {a}', '{a} ball-pitted {v}'],
   yeet: ['{a} YEETED {v}', '{v} was yeeted into next week by {a}', '{a} sent {v} to another postcode'],
   sticky: ['{a} sticky-noted {v} to death. Humiliating.', '{v} got paperworked by {a}', '{a} left {v} a final reminder'],
+  bucket: ['{a} bucketed {v} to death. Clonk.', '{v} died with a bucket on their head, thanks to {a}', '{a} kicked {v}\'s bucket. Literally.'],
   crate: ['{v} opened the wrong crate', '{v} got pranked by a box', '{v} should not have opened that'],
   selfegg: ['{v} egged themselves. Classic.', '{v} scrambled their own brain', '{v} forgot which end of the egg launcher is which'],
   self: ['{v} defeated themselves. Impressive.'],
@@ -504,6 +565,8 @@ function onEvent(e) {
       else if (e.w === 'plunger') sfx.plunger(vol);
       else if (e.w === 'banana') sfx.throwIt(vol);
       else if (e.w === 'ball') { if (Math.random() < 0.5) sfx.boing(vol * 0.4); }
+      else if (e.w === 'bucket') sfx.throwIt(vol);
+      else if (e.w === 'rename') { sfx.zap(vol); if (e.e?.[0]) fx.tracer([e.o[0], e.o[1] - 0.2, e.o[2]], e.e[0], 0x7dff5a, 0.3); }
       else if (e.w === 'sticky') { sfx.paper(vol); if (e.e?.[0]) fx.tracer([e.o[0], e.o[1] - 0.2, e.o[2]], e.e[0], 0xff7fbf, 0.2); }
       else if (e.w === 'blower' || e.w === 'magnet' || e.w === 'yeet') {
         const av = renderer.avatars.get(e.id);
@@ -570,6 +633,8 @@ function onEvent(e) {
       hud.feed(feedLine(e), e.a === mine || e.v === mine);
       if (e.v === mine) {
         me.deathAt = performance.now();
+        me.respawnAt = me.deathAt + (RESPAWN_TICKS / 60) * 1000;
+        me.carrying = 0;
         killcam = { t: 0, dur: KILLCAM_DUR, killer: e.a, w: e.w };
         sfx.trombone(0.9);
         renderer.canvas.classList.add('killcam');
@@ -580,7 +645,7 @@ function onEvent(e) {
           : e.w === 'crate' ? 'THE BOX WON'
           : { pan: 'YOU GOT PANNED', chicken: 'YOU GOT CLUCKED', egg: 'YOU GOT EGGED', sniper: e.scoped === 0 ? 'NO-SCOPED. OUCH.' : 'YOU GOT SNIPED',
               plunger: 'YOU GOT PLUNGED', blower: 'GONE WITH THE WIND', magnet: 'TOO ATTRACTIVE', banana: 'BANANA\'D', ball: 'DRIBBLED',
-              yeet: 'YOU GOT YEETED', sticky: 'DEATH BY PAPERWORK' }[e.w] || 'YOU DIED (LOL)';
+              yeet: 'YOU GOT YEETED', sticky: 'DEATH BY PAPERWORK', bucket: 'KICKED THE BUCKET' }[e.w] || 'YOU DIED (LOL)';
         hud.death(true, by, title);
         hud.killcam(true, e.a && e.a !== mine ? `${tagOf(e.a)} got you with the ${esc(WEAPONS[e.w]?.name ?? (e.w === 'fall' ? 'floor' : e.w))}` : 'you did this to yourself');
         hitStop = 0.15;
@@ -592,6 +657,7 @@ function onEvent(e) {
     }
     case EV.BOOM: {
       const d = distTo(e.p);
+      if (e.w === 'bucket') { sfx.clang(distVol(d) * 0.8); fx.text(e.p, 'CLANG', '#c0c8d0', 0.6); break; }
       fx.splat(e.p, e.r);
       sfx.splat(distVol(d));
       if (d < 10) renderer.addShake((1 - d / 10) * 0.5);
@@ -645,8 +711,125 @@ function onEvent(e) {
       break;
     }
     case EV.SPAWN:
-      if (e.id === mine) { endKillcam(); hud.death(false); hud.clearYolk(); hud.clearNotes(); sfx.pop(0.7); }
+      if (e.id === mine) { endKillcam(); hud.death(false); hud.clearYolk(); hud.clearNotes(); sfx.pop(0.7); me.carrying = 0; }
       break;
+    default:
+      onBullyEvent(e);
+  }
+}
+
+// ---------- bullying events ----------
+const BIN_NAMES = { bin: 'trash bin', dumpster: 'dumpster', toilet: 'toilet' };
+function headOf(id, up = 1.2) {
+  const av = renderer.avatars.get(id);
+  if (!av) return null;
+  const p = av.rag ? av.rag.torso.translation() : av.root.position;
+  return [p.x, p.y + up, p.z];
+}
+function onBullyEvent(e) {
+  const mine = game.myId;
+  switch (e.k) {
+    case EV.SIGN: {
+      const at = headOf(e.v, 0);
+      if (at) { sfx.slap(Math.max(0.3, distVol(distTo(at)))); fx.text([at[0], at[1] + 0.5, at[2]], 'SLAP', '#fffbe8', 0.6); }
+      if (e.a === mine) hud.toast(`KICK ME sign stuck on ${displayName(e.v)}. Now someone has to kick them.`);
+      else if (e.v === mine) { hud.toast('Someone stuck a KICK ME sign on your back!'); sfx.slap(1); }
+      break;
+    }
+    case EV.KICKED: {
+      const at = headOf(e.v, 0.2);
+      if (at) { sfx.thud(Math.max(0.4, distVol(distTo(at)))); fx.text(at, 'KICKED!', '#ff3b3b', 1.2); fx.stars(at, 6); }
+      hud.feed(`${tagOf(e.a)} kicked ${tagOf(e.v)}'s KICK ME sign <b>+1</b>`, e.a === mine || e.v === mine);
+      if (e.a === mine) hud.toast('+1  They asked for it. It said so on the sign.');
+      break;
+    }
+    case EV.BLIND: {
+      const at = headOf(e.v, 0.8);
+      const vol = at ? Math.max(0.3, distVol(distTo(at))) : 0.5;
+      if (e.b === 'bucket') {
+        sfx.clang(vol);
+        if (at) fx.text(at, 'CLONK!', '#c0c8d0', 1);
+        hud.feed(`${tagOf(e.a)} put a bucket on ${tagOf(e.v)}'s head`, e.a === mine || e.v === mine);
+      } else { sfx.suction(vol); if (at) fx.text(at, 'SHLORP', '#ff3b3b', 0.8); }
+      if (e.v === mine) renderer.addShake(0.4);
+      break;
+    }
+    case EV.UNBLIND:
+      if (e.v === mine) { sfx.pop(0.8); hud.toast(`Got the ${e.b} off. Freedom.`); }
+      break;
+    case EV.CARRY:
+      if (e.a === mine) { me.carrying = e.v; hud.toast(`You picked up ${nameOf(e.v)}. Find a bin or a toilet and press E.`); sfx.pop(0.6); }
+      if (e.v === mine) { me.respawnAt = performance.now() + e.r * 1000; hud.toast('Someone picked up your body. This is fine.'); }
+      break;
+    case EV.DROP:
+      if (e.a === mine) me.carrying = 0;
+      if (e.thrown) { const at = headOf(e.v, 0); if (at) sfx.swish(Math.max(0.3, distVol(distTo(at)))); }
+      break;
+    case EV.DUNK: {
+      const b = MAPS[game.mapId].bins[e.i];
+      if (e.a === mine) me.carrying = 0;
+      if (b) {
+        const at = [b.p[0], b.top + 0.3, b.p[2]];
+        const vol = Math.max(0.35, distVol(distTo(at)));
+        if (b.kind === 'toilet') sfx.flush(vol); else sfx.trash(vol);
+        fx.puff(at, 1.2, b.kind === 'toilet' ? 0x9fd4ff : 0x6b8f3a);
+        fx.text([at[0], at[1] + 1.2, at[2]], 'DUNKED!', '#3bf7ff', 1.4);
+        fx.stars(at, 8);
+      }
+      const where = BIN_NAMES[b?.kind] || 'bin';
+      hud.feed(`${tagOf(e.a)} DUNKED ${tagOf(e.v)} into the ${where} <b>+1</b>`, e.a === mine || e.v === mine);
+      if (e.a === mine) { hud.toast(`+1  DUNK! ${nameOf(e.v)} is in the ${where} now.`); renderer.addShake(0.3); }
+      if (e.v === mine) { me.respawnAt = performance.now() + e.r * 1000; hud.banner('DUNKED', `${esc(nameOf(e.a))} put you in the ${where}.`, 1800); }
+      break;
+    }
+    case EV.DRAW: {
+      const at = headOf(e.v, 0.3);
+      if (at) { sfx.squeak(Math.max(0.3, distVol(distTo(at)))); fx.text(at, 'SCRIBBLE', '#222222', 0.7); }
+      const what = MARK_NAMES[e.m] || 'something';
+      hud.feed(`${tagOf(e.a)} drew ${what} on ${tagOf(e.v)}'s face`, e.a === mine || e.v === mine);
+      if (e.v === mine) hud.toast(`Someone drew ${what} on your face. It stays until the map changes.`, 3000);
+      break;
+    }
+    case EV.RENAMED: {
+      const at = headOf(e.v, 1.3);
+      if (at) fx.text(at, `"${e.n}"`, '#7dff5a', 0.9);
+      hud.feed(`${tagOf(e.a)} renamed ${tagOf(e.v)} to "<b>${esc(e.n)}</b>"`, e.a === mine || e.v === mine);
+      if (e.v === mine) hud.toast(`You're now called "${e.n}". Until you die.`, 3000);
+      break;
+    }
+    case EV.HATS: {
+      const at = headOf(e.a, 1.6);
+      if (at) fx.text(at, `+${e.n} HAT${e.n > 1 ? 'S' : ''}`, '#ffe03b', 0.8);
+      const total = game.looks.get(e.a)?.hats.length;
+      if (e.a === mine) hud.toast(`You stole ${e.n} hat${e.n > 1 ? 's' : ''} from ${nameOf(e.v)}.`);
+      else if (e.v === mine) hud.chat(null, null, `${nameOf(e.a)} stole your hat${e.n > 1 ? 's' : ''}. Get them back.`);
+      if (e.n >= 3 && total) hud.chat(null, null, `${nameOf(e.a)} is wearing a tower of hats. Take them down.`);
+      break;
+    }
+    case EV.NEMESIS:
+      if (e.v === mine) { sfx.sting(1); hud.banner('NEMESIS', `${esc(nameOf(e.a))} killed you 3 times. Kill them back for DOUBLE points.`, 2600); }
+      else if (e.a === mine) hud.toast(`You're ${nameOf(e.v)}'s nemesis now. Watch your back.`, 3000);
+      else hud.chat(null, null, `${nameOf(e.a)} is now ${nameOf(e.v)}'s nemesis.`);
+      break;
+    case EV.REVENGE:
+      sfx.fanfare(e.a === mine ? 1 : 0.5);
+      hud.banner('REVENGE!', `${esc(nameOf(e.a))} got revenge on ${esc(nameOf(e.v))}. Double points!`, 2200);
+      break;
+    case EV.UNDERDOG:
+      if (e.id === mine) hud.banner('UNDERDOG', 'You\'re in last place. Your hits knock people further now.', 2200);
+      else hud.chat(null, null, `${nameOf(e.id)} is the UNDERDOG. Their hits knock you further.`);
+      break;
+    case EV.EMOTE: {
+      const av = renderer.avatars.get(e.id);
+      av?.emote(e.e);
+      const at = headOf(e.id, 1.4);
+      const vol = e.id === mine ? 0.8 : at ? distVol(distTo(at)) : 0;
+      if (e.e === 1) { for (let i = 0; i < 4; i++) setTimeout(() => sfx.boing(vol * 0.5), i * 280); if (at) fx.text(at, '*crouch crouch*', '#ffffff', 0.6); }
+      else if (e.e === 2) { sfx.dance(vol); if (at) fx.text(at, '~DANCE~', '#ff3bf0', 0.8); }
+      else if (e.e === 3) { for (let i = 0; i < 3; i++) setTimeout(() => sfx.clap(vol), 300 + i * 600); if (at) fx.text(at, 'clap... clap...', '#ffffff', 0.6); }
+      else if (e.e === 4) { sfx.honk(vol); if (at) fx.text(at, 'HONK!', '#ffe03b', 0.9); }
+      break;
+    }
   }
 }
 
@@ -681,9 +864,40 @@ function syncRagdoll(id, av, pos, vel, yaw, flags) {
 // "[E] grab the Long Boi 3000" when you stand next to a loaded pedestal.
 const promptEl = $('prompt');
 let promptText = '';
+function binNear(st) {
+  const feet = st.y - PLAYER.halfHeight - PLAYER.radius;
+  return MAPS[game.mapId].bins.find((b) => Math.hypot(st.x - b.p[0], st.z - b.p[2]) - Math.max(b.hw, b.hd) <= 1.7 && feet >= b.p[1] - 1 && feet <= b.top + 1.5);
+}
+function bullyPrompt(st) {
+  const lk = game.looks.get(game.myId);
+  if (lk && (lk.flags & (LF.BUCKET | LF.PLUNGER))) return '';
+  if (me.carrying) {
+    const b = binNear(st);
+    return b ? `<b>E</b> DUNK ${esc(nameOf(me.carrying))} into the ${BIN_NAMES[b.kind]}!` : '<b>E</b> throw the body · take it to a bin or toilet to dunk it';
+  }
+  let body = null, back = null, bodyD = 2.0;
+  for (const [id, av] of renderer.avatars) {
+    if (id === game.myId || !av.s) continue;
+    const p = av.s.pos;
+    if (av.s.flags & PF.DEAD) {
+      const d = Math.hypot(p.x - st.x, (p.y - st.y) * 0.6, p.z - st.z);
+      if (d < bodyD && !(av.s.flags & PF.CARRIED)) { bodyD = d; body = id; }
+    } else if (!back) {
+      const dx = st.x - p.x, dz = st.z - p.z, d = Math.hypot(dx, dz);
+      if (d > 1.8 || d < 0.01 || Math.abs(st.y - p.y) > 1.2 || (game.looks.get(id)?.flags & LF.SIGN)) continue;
+      if ((-Math.sin(av.s.yaw) * dx - Math.cos(av.s.yaw) * dz) / d < -0.2) back = id;
+    }
+  }
+  if (body) return `<b>E</b> pick up ${esc(nameOf(body))} · <b>R</b> draw on their face`;
+  if (back) return `<b>E</b> stick a KICK ME sign on ${esc(displayName(back))}'s back`;
+  return '';
+}
 function updatePrompt(st) {
   let txt = '';
   if (!me.dead) {
+    const bully = bullyPrompt(st);
+    const isCarry = !!me.carrying || (game.looks.get(game.myId)?.flags & (LF.BUCKET | LF.PLUNGER));
+    if (isCarry) txt = bully;
     MAPS[game.mapId].crates.forEach((c, i) => {
       if (!txt && game.crates[i] && Math.hypot(st.x - c.p[0], (st.y - PLAYER.halfHeight) - (c.p[1] + 0.6), st.z - c.p[2]) < 1.9) txt = '<b>E</b> open the mystery crate';
     });
@@ -694,6 +908,7 @@ function updatePrompt(st) {
       const d = Math.hypot(st.x - pd.p[0], (st.y - PLAYER.halfHeight) - (pd.p[1] + 0.6), st.z - pd.p[2]);
       if (d < 1.8 && !txt) { txt = st.slots.includes(pd.w) ? '' : `<b>E</b> grab the ${esc(WEAPONS[pd.w].name)}`; break; }
     }
+    if (!isCarry && bully && !txt.includes('crate')) txt = bully;   // bodies and backs beat pedestals (same order as the server)
   }
   if (txt !== promptText) { promptText = txt; promptEl.innerHTML = txt; promptEl.style.display = txt ? 'block' : 'none'; }
 }
@@ -847,7 +1062,7 @@ function frame(now) {
       const pitch = Math.min(-0.35, input.pitch);
       cam.rotation.set(pitch, input.yaw, 0);
       orbitCamera(cam, ragPos, 0.6, input.yaw, pitch, 4.5);
-      hud.deathTimer(Math.max(0, RESPAWN_TICKS / 60 - (performance.now() - me.deathAt) / 1000));
+      hud.deathTimer(Math.max(0, (me.respawnAt - performance.now()) / 1000));
     } else if (stunned) {
       // you're a noodle right now: watch yourself flop
       const pitch = Math.min(-0.2, input.pitch);
@@ -888,6 +1103,7 @@ function frame(now) {
     for (const [id, av] of renderer.avatars) {
       if (id === game.myId) continue;
       const s = sampleRemote(id, rt);
+      av.s = s;
       av.root.visible = !!s;
       if (!s) { av.setLaser(false); continue; }
       syncRagdoll(id, av, s.pos, s.vel, s.yaw, s.flags);
@@ -903,6 +1119,7 @@ function frame(now) {
     pedestals.update(vdt);
     medkits.update(vdt);
     crates.update(vdt);
+    if (me.nemesis && game.players.has(me.nemesis)) shotPings.set(me.nemesis, performance.now());   // your nemesis is always on the minimap
     minimap.draw(pos, input.yaw, st, game, renderer.avatars, shotPings, dt);
     renderProjectiles();
 
@@ -911,7 +1128,7 @@ function frame(now) {
       `fps        ${fps}`,
       `ping       ${net.rtt.toFixed(0)} ms${net.fakeLag ? ` (fake +${net.fakeLag})` : ''}`,
       `interp     ${net.interpDelay().toFixed(0)} ms delay, jitter ${net.jitter.toFixed(1)} ms, buf ${(newest - rt).toFixed(0)} ms`,
-      `quality    ${renderer.qualityName()}  (F4 to change)`,
+      `quality    ${renderer.qualityName()}  (F7 to change)`,
       `pending    ${me.pending.length} inputs`,
       `correction ${(me.lastCorr * 100).toFixed(1)} cm  (${me.corrCount} >1mm, max ${((me.maxCorr || 0) * 100).toFixed(1)} cm)`,
       `players    ${game.players.size}`,

@@ -7,6 +7,7 @@ import { makeController, makePlayerCollider, newMoveState, stepMove } from '../s
 import { simulateInput } from '../shared/sim.js';
 import { WEAPONS, MAX_HP, RESPAWN_TICKS, START_SLOTS, CRATE_LOOT, initWeaponState } from '../shared/weapons-config.js';
 import { WeaponSystem } from './weapons.js';
+import { Bullying } from './bullying.js';
 import { createWorld } from './physics.js';
 
 const PALETTE = ['#ff3b3b', '#3bff6f', '#3b8bff', '#ffe03b', '#ff3bf0', '#3bf7ff', '#ff9a3b', '#a03bff', '#b6ff3b', '#ff6f9f'];
@@ -32,6 +33,7 @@ export class Game {
     this.events = [];
     this.scoresDirty = false;
     this.weapons = new WeaponSystem(this);
+    this.bully = new Bullying(this);
     this.loadMap(DEFAULT_MAP);
   }
 
@@ -68,6 +70,7 @@ export class Game {
       for (const k in p.stats) p.stats[k] = 0;
       p.queue = [];       // inputs made in the old map make no sense here
     }
+    this.bully.resetMatch();
     this.events = [];
     this.broadcast(S2C.MAP, { map: id, peds: this.pedState(), kits: this.kitState(), crates: this.crateState() });
     this.scoresDirty = true;
@@ -81,7 +84,10 @@ export class Game {
 
   // Push/pull without damage (leaf blower, magnet). Still counts for void-kill credit.
   shove(v, attacker, w, k) {
+    if (v.dead && v.carriedBy) return;
     if (v.dead) { v.st.vx += k.x; v.st.vz += k.z; return; }
+    const m = this.bully.knockMul(attacker);   // the underdog pushes harder
+    if (m !== 1) k = { x: k.x * m, y: k.y, z: k.z * m };
     v.st.vx += k.x; v.st.vz += k.z;
     // cap the sideways speed so holding the trigger doesn't reach light speed
     const hs = Math.hypot(v.st.vx, v.st.vz);
@@ -236,6 +242,9 @@ export class Game {
           this.setMap(msg.map);
         }
         break;
+      case C2S.RENAME:
+        if (typeof msg.n === 'string') this.bully.setRenameText(p, msg.n);
+        break;
       case C2S.CHAT: {
         const m = typeof msg.m === 'string' ? msg.m.replace(/[\u0000-\u001f]/g, '').slice(0, 140).trim() : '';
         if (m) this.broadcast(S2C.CHAT, { id: p.id, m });
@@ -247,7 +256,9 @@ export class Game {
   onClose(conn) {
     if (!conn.joined) return;
     const p = conn.player;
+    if (p.carrying) this.bully.drop(p, false);
     this.players.delete(p.id);
+    this.bully.onLeave(p);
     if (p.col) this.world.removeCollider(p.col, false);
     this.broadcast(S2C.LEAVE, { id: p.id });
     if (this.hostId === p.id) {
@@ -289,6 +300,7 @@ export class Game {
       kickCd: new Map(),  // corpseId -> tick when we may kick it again
     };
     initWeaponState(p.st);
+    this.bully.initPlayer(p);
     p.col = makePlayerCollider(this.R, this.world, [0, 2, 0]);
     this.respawn(p);
     conn.joined = true;
@@ -298,7 +310,7 @@ export class Game {
 
     this.send(p, S2C.WELCOME, {
       version: PROTOCOL_VERSION,
-      id, hostId: this.hostId, tick: this.tick, time: this.now(), map: this.mapId, peds: this.pedState(), kits: this.kitState(), crates: this.crateState(), haz: this.hazState(),
+      id, hostId: this.hostId, tick: this.tick, time: this.now(), map: this.mapId, peds: this.pedState(), kits: this.kitState(), crates: this.crateState(), haz: this.hazState(), looks: this.bully.looks(),
       maps: Object.values(MAPS).map((m) => ({ id: m.id, name: m.name })),
       players: [...this.players.values()].map(info),
     });
@@ -331,6 +343,7 @@ export class Game {
     p.col.setTranslation({ x: st.x, y: st.y, z: st.z });
     p.history = [];
     p.teleported = true; // tells the client to snap instead of smoothing
+    this.bully.onRespawn(p);
   }
 
   // ---------- combat ----------
@@ -338,8 +351,10 @@ export class Game {
   damage(v, attacker, amount, w, opts = {}) {
     const st = v.st;
     let big = false;
+    if (v.dead && v.carriedBy) return;   // being carried: you're a sack, not a target
     if (opts.knock) {
-      const k = opts.knock;
+      const m = this.bully.knockMul(attacker);   // the underdog hits harder
+      const k = m === 1 ? opts.knock : { x: opts.knock.x * m, y: opts.knock.y, z: opts.knock.z * m };
       st.vx += k.x; st.vz += k.z;
       if (k.y > 0) st.vy = Math.max(st.vy, 0) + k.y;
       st.flags &= ~PF.GROUNDED;   // airborne: no ground friction eating the knockback
@@ -360,6 +375,7 @@ export class Game {
     if (attacker === v) v.stats.selfDamage += dmg;
     if (attacker && attacker !== v) v.lastHit = { id: attacker.id, w, tick: this.tick };
     this.event({ k: EV.HIT, a: attacker ? attacker.id : 0, v: v.id, d: dmg, w, p: P3, back: opts.back ? 1 : 0, big: big ? 1 : 0, ...(opts.note != null ? { n: opts.note } : {}) });
+    this.bully.onHit(v, attacker, dmg);
     if (v.hp <= 0) this.kill(v, attacker, w, opts.how || (opts.back ? 'back' : attacker === v ? 'self' : 'normal'), opts.extra);
   }
 
@@ -379,6 +395,7 @@ export class Game {
       v.points = Math.max(0, v.points - 1);
     }
     this.event({ k: EV.KILL, a: attacker ? attacker.id : 0, v: v.id, w, how, r: Math.random(), ...extra });
+    this.bully.onKill(v, attacker);
     this.scoresDirty = true;
     console.log(`[x] ${v.name} died (${how}, ${w}${attacker && attacker !== v ? ` by ${attacker.name}` : ''})`);
   }
@@ -396,11 +413,16 @@ export class Game {
       const budget = q > 8 ? MAX_INPUTS_PER_TICK : q > 5 ? 3 : q > 2 ? 2 : 1;
       while (p.queue.length && n < budget) {
         const inp = p.queue.shift();
-        const pressedE = inp.b & BTN.INTERACT & ~p.st.lb;
+        const pressed = inp.b & ~p.st.lb;
         simulateInput(p.st, inp, ctx, (res) => this.weapons.onAction(p, inp, res));
         p.ackSeq = inp.seq;
         n++;
-        if (pressedE && !this.tryCrate(p)) this.tryPickup(p);
+        // E does the first thing that applies: shake off a bucket, throw/dunk a body, open a crate,
+        // pick up a body, slap a KICK ME sign, grab a pedestal weapon
+        if (pressed & BTN.INTERACT) {
+          if (!this.bully.interactFirst(p) && !this.tryCrate(p) && !this.bully.interactSecond(p)) this.tryPickup(p);
+        }
+        if (pressed) this.bully.onButtons(p, pressed);
       }
       if (n === 0) {
         // Client went quiet (frozen / crashed): keep gravity going so nobody hovers.
@@ -424,6 +446,7 @@ export class Game {
       p.history.push({ tm, x: p.st.x, y: p.st.y, z: p.st.z, yaw: p.st.yaw, flags: p.st.flags });
       while (p.history.length && p.history[0].tm < tm - HISTORY_MS) p.history.shift();
     }
+    this.bully.step();
     this.kickCorpses();
     this.stepMedkits();
     this.stepPeels();
@@ -456,7 +479,7 @@ export class Game {
   // Running into a corpse punts it.
   kickCorpses() {
     for (const v of this.players.values()) {
-      if (!v.dead) continue;
+      if (!v.dead || v.carriedBy) continue;
       for (const a of this.players.values()) {
         if (a === v || a.dead) continue;
         const dx = v.st.x - a.st.x, dz = v.st.z - a.st.z, dy = v.st.y - a.st.y;
@@ -476,7 +499,7 @@ export class Game {
   event(e) { this.events.push(e); }
 
   scores() {
-    return [...this.players.values()].map((p) => [p.id, p.kills, p.deaths, p.points]);
+    return [...this.players.values()].map((p) => [p.id, p.kills, p.deaths, p.points, p.hats.length, this.bully.humiliations(p)]);
   }
 
   sendSnapshot(tm) {
