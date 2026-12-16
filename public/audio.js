@@ -218,6 +218,69 @@ export const sfx = {
     env(g, t, 0.005, 0.12 * vol, 0.14);
     o.connect(g).connect(master); o.start(t); o.stop(t + 0.16);
   },
+  plunger(vol = 1) {   // "thwop"
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(420, t + 0.06); o.frequency.exponentialRampToValueAtTime(90, t + 0.2);
+    env(g, t, 0.005, 0.6 * vol, 0.22);
+    o.connect(g).connect(master); o.start(t); o.stop(t + 0.25);
+  },
+  suction(vol = 1) {   // plunger sticks
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    const n = noise(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    f.type = 'bandpass'; f.Q.value = 8; f.frequency.setValueAtTime(300, t); f.frequency.exponentialRampToValueAtTime(1200, t + 0.15);
+    env(g, t, 0.005, 0.7 * vol, 0.18);
+    n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + 0.2);
+  },
+  blow(vol = 1) {      // one puff of the leaf blower
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    const n = noise(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    f.type = 'lowpass'; f.frequency.value = 900 + Math.random() * 300;
+    env(g, t, 0.01, 0.35 * vol, 0.12);
+    n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + 0.15);
+  },
+  hum(vol = 1) {       // magnet
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sawtooth'; o.frequency.value = 110 + Math.random() * 6;
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 500;
+    env(g, t, 0.01, 0.15 * vol, 0.1);
+    o.connect(f).connect(g).connect(master); o.start(t); o.stop(t + 0.12);
+  },
+  throwIt(vol = 1) {   // banana toss
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    const n = noise(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    f.type = 'bandpass'; f.Q.value = 2; f.frequency.setValueAtTime(600, t); f.frequency.exponentialRampToValueAtTime(2400, t + 0.2);
+    env(g, t, 0.02, 0.4 * vol, 0.2);
+    n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + 0.25);
+  },
+  yeet(vol = 1) {      // big cartoon cannon
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'square';
+    o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.4);
+    env(g, t, 0.005, 0.5 * vol, 0.45);
+    o.connect(g).connect(master); o.start(t); o.stop(t + 0.5);
+    const n = noise(), f = ctx.createBiquadFilter(), ng = ctx.createGain();
+    f.type = 'lowpass'; f.frequency.value = 1500;
+    env(ng, t, 0.002, 0.9 * vol, 0.35);
+    n.connect(f).connect(ng).connect(master); n.start(t); n.stop(t + 0.4);
+  },
+  paper(vol = 1) {     // sticky note "fwip"
+    if (!ctx || vol <= 0) return;
+    const t = ctx.currentTime;
+    const n = noise(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    f.type = 'highpass'; f.frequency.value = 2500;
+    env(g, t, 0.003, 0.35 * vol, 0.07);
+    n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + 0.1);
+  },
   heal(vol = 1) {
     if (!ctx) return;
     const t = ctx.currentTime;

@@ -15,7 +15,8 @@ import { RagdollSystem } from './ragdoll.js';
 import { esc } from './hud.js';
 import { Net } from './net.js';
 import { Input } from './input.js';
-import { Renderer, Pedestals, Medkits } from './render.js';
+import { Renderer, Pedestals, Medkits, Crates } from './render.js';
+import { Minimap } from './minimap.js';
 import { Hud } from './hud.js';
 import { initAudio, sfx, distVol } from './audio.js';
 
@@ -31,6 +32,9 @@ const fx = new Effects(renderer.scene);
 const hudEl = document.getElementById('hud');
 const pedestals = new Pedestals(renderer.scene);
 const medkits = new Medkits(renderer.scene);
+const crates = new Crates(renderer.scene);
+const minimap = new Minimap($('minimap'));
+const shotPings = new Map();   // id -> performance.now() of their last shot (red blip on the minimap)
 
 const game = {
   joined: false,
@@ -43,6 +47,7 @@ const game = {
   maps: [],             // [{id, name}] the server offers
   peds: [],             // pedestal has-weapon flags
   kits: [],             // medkit is-there flags
+  crates: [],           // mystery crate is-there flags
 };
 
 // ---------- local prediction state ----------
@@ -103,7 +108,7 @@ $('join').onclick = async () => {
 $('clickToPlay').addEventListener('click', () => { initAudio(); input.lock(); });
 input.onLockChange = (locked) => {
   if (!game.joined) return;
-  $('clickToPlay').classList.toggle('hidden', locked || chatOpen || cheatsOpen);
+  $('clickToPlay').classList.toggle('hidden', locked || chatOpen);
 };
 
 // ---------- keys ----------
@@ -121,6 +126,7 @@ input.keyHandlers.KeyT = () => {
 };
 input.keyHandlers.KeyV = () => { renderer.thirdPerson = !renderer.thirdPerson; };
 input.keyHandlers.F3 = () => hud.toggleDebug();
+input.keyHandlers.KeyM = () => minimap.toggleSize();
 input.keyHandlers.F7 = (e) => {
   e.preventDefault?.();
   const q = renderer.autoQuality ? 2 : (renderer.quality + 2) % 3;  // first press: leave auto, then cycle
@@ -137,7 +143,8 @@ net.on(S2C.WELCOME, (m) => {
   game.myId = m.id;
   game.hostId = m.hostId;
   game.maps = m.maps || [];
-  setupMap(m.map, m.peds, m.kits);
+  setupMap(m.map, m.peds, m.kits, m.crates);
+  renderer.setPeels(m.haz || []);
   updateMapPanel();
   for (const p of m.players) addPlayer(p);
   $('menu').classList.add('hidden');
@@ -147,28 +154,27 @@ net.on(S2C.WELCOME, (m) => {
   hud.chat(null, null, `You joined. ${m.players.length - 1} other victim(s) here.`);
   window.addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = ''; }); // Ctrl+W crouch-walk safety net
 });
-net.on(S2C.JOIN, (m) => { addPlayer(m.p); renderCheats(); hud.chat(null, null, `${m.p.name} has entered the arena. Be gentle.`); sfx.honk(0.5); });
+net.on(S2C.JOIN, (m) => { addPlayer(m.p); hud.chat(null, null, `${m.p.name} has entered the arena. Be gentle.`); sfx.honk(0.5); });
 net.on(S2C.LEAVE, (m) => {
   const p = game.players.get(m.id);
   if (p) hud.chat(null, null, `${p.name} rage-quit (probably).`);
   game.players.delete(m.id);
   renderer.removeAvatar(m.id);
   refreshBoard();
-  renderCheats();
 });
 net.on(S2C.MAP, (m) => {
-  setupMap(m.map, m.peds, m.kits);
+  setupMap(m.map, m.peds, m.kits, m.crates);
   updateMapPanel();
   hud.banner(MAPS[m.map].name.toUpperCase(), 'New map! Scores reset. Nobody is safe.');
   sfx.honk(0.6);
 });
 net.on(S2C.PEDS, (m) => { game.peds = m.peds; pedestals.setState(m.peds); });
 net.on(S2C.KITS, (m) => { game.kits = m.kits; medkits.setState(m.kits); });
-net.on(S2C.CHEATS, (m) => { cheats.god = m.god; cheats.miss = new Set(m.miss); renderCheats(); });
+net.on(S2C.CRATES, (m) => { game.crates = m.crates; crates.setState(m.crates); });
+net.on(S2C.HAZ, (m) => renderer.setPeels(m.h));
 net.on(S2C.HOST, (m) => {
   game.hostId = m.id;
   updateMapPanel();
-  renderCheats();
   const p = game.players.get(m.id);
   if (p) hud.chat(null, null, `${p.name} is now the host. Bow.`);
 });
@@ -200,7 +206,9 @@ function warmUpShaders() {
   const far = [0, -200, 0];
   fx.stars(far, 1); fx.feathers(far, { x: 0, z: 0 }, 1); fx.splat(far, 1); fx.tracer(far, [0, -199, 0]); fx.text(far, '!');
   renderer.setProjectile(-1, 2, 0, -200, 0);
-  for (const id of ['chicken', 'egg', 'sniper']) { renderer.vm.setWeapon(id); renderer.render(0, true); }
+  for (const w of WEAPON_LIST) { if (w.id !== 'pan') { renderer.vm.setWeapon(w.id); renderer.render(0, true); } }
+  for (const w of [2, 4, 6, 8]) renderer.setProjectile(-10 - w, w, 0, -200, 0);
+  fx.leaves(far, { x: 0, y: 0, z: 1 }, 1); fx.sparks(far, { x: 0, y: 0, z: 1 }, 1); fx.puff(far, 0.3);
   renderer.vm.pan.visible = true;
   renderer.renderer.compile(renderer.scene, renderer.camera);
   renderer.render(0, true);
@@ -240,7 +248,7 @@ function updateMapPanel() {
 }
 $('mapPanel').addEventListener('click', (e) => e.stopPropagation());
 
-function setupMap(mapId, peds, kits) {
+function setupMap(mapId, peds, kits, crateState) {
   game.mapId = mapId;
   const map = MAPS[mapId];
   renderer.buildMap(map);
@@ -250,6 +258,12 @@ function setupMap(mapId, peds, kits) {
   medkits.build(map.medkits);
   game.kits = kits || map.medkits.map(() => 1);
   medkits.setState(game.kits);
+  crates.build(map.crates);
+  game.crates = crateState || map.crates.map(() => 1);
+  crates.setState(game.crates);
+  renderer.setPeels([]);
+  minimap.setMap(map);
+  shotPings.clear();
   game.snaps = [];
   rClock = null;
   endKillcam();
@@ -330,7 +344,6 @@ function renderTime() { return rClock ?? net.serverNow() - INTERP_DELAY_MS; }
 function localTick() {
   const st = me.st;
   const b = input.locked && !chatOpen ? input.buttons : 0;
-  if (cheats.aimbot && game.myId === game.hostId) aimbot(b);
   const inp = { seq: ++me.seq, b, yaw: r4(input.yaw), pitch: r4(input.pitch) };
   const wasGrounded = (st.flags & PF.GROUNDED) !== 0;
   const vyBefore = st.vy;
@@ -395,6 +408,32 @@ function onLocalAction(res, inp) {
     fx.tracer(from, end, 0xff5a5a, 0.5);
     if (best < w.range) fx.stars(end, 3, 0.7);
   }
+  if (res.fire && !['pan', 'chicken', 'sniper', 'egg'].includes(res.fire)) {
+    const id = res.fire;
+    const o = v3(st.x, st.y + eyeHeight(st), st.z);
+    const f = aimDir(inp.yaw, inp.pitch);
+    const right = v3(Math.cos(inp.yaw), 0, -Math.sin(inp.yaw));
+    const muzzle = [o.x + f.x * 0.8 + right.x * 0.25, o.y + f.y * 0.8 - 0.22, o.z + f.z * 0.8 + right.z * 0.25];
+    renderer.vm.fire(id);
+    if (id === 'plunger') sfx.plunger(0.9);
+    else if (id === 'blower') { if (inp.seq % 2 === 0) sfx.blow(0.7); fx.leaves(muzzle, f, 3); }
+    else if (id === 'magnet') { if (inp.seq % 2 === 0) sfx.hum(0.8); fx.sparks(muzzle, f, 3); }
+    else if (id === 'banana') sfx.throwIt(0.8);
+    else if (id === 'ball') sfx.boing(0.35);
+    else if (id === 'yeet') { sfx.yeet(1); renderer.addShake(0.5); fx.puff(muzzle, 1.2); }
+    else if (id === 'sticky') {
+      sfx.paper(0.9);
+      const w = WEAPONS.sticky;
+      let best = Math.min(w.range, worldRayDist(R, world, o, f, w.range));
+      for (const [pid, av] of renderer.avatars) {
+        if (pid === game.myId || !av.root.visible) continue;
+        const c = av.root.position;
+        const t = rayCapsule(o, f, v3(c.x, c.y - PLAYER.halfHeight, c.z), v3(c.x, c.y + PLAYER.halfHeight, c.z), PLAYER.radius);
+        if (t >= 0 && t < best) best = t;
+      }
+      fx.tracer(muzzle, [o.x + f.x * best, o.y + f.y * best, o.z + f.z * best], 0xff7fbf, 0.2);
+    }
+  }
   if (res.fire === 'egg') {
     sfx.eggLaunch(0.9);
     renderer.vm.fire('egg');
@@ -416,6 +455,14 @@ const FEED = {
   egg: ['{a} made an omelette out of {v}', '{v} got egg on their face, courtesy of {a}', '{v} was poached by {a}'],
   sniper: ['{a} sniped {v} from {d} m away', '{v} got domed by {a} ({d} m)', '{a} reached out and touched {v} ({d} m)'],
   noscope: ['{a} NO-SCOPED {v}. Disgusting.', '{v} got no-scoped by {a}. Uninstall.'],
+  plunger: ['{a} plunged {v} into the afterlife', '{v} got unclogged by {a}', '{a} plunger-sniped {v}'],
+  blower: ['{a} blew {v} away. Literally.', '{v} was gone with the wind, thanks to {a}'],
+  magnet: ['{a} magnetised {v} to their doom', '{v} was too attracted to {a}'],
+  banana: ['{v} slipped on {a}\'s banana. Classic.', '{a} got {v} with the oldest trick in the book', '{v} fell for {a}\'s banana'],
+  ball: ['{a} bounced {v} to death', '{v} was dribbled out of existence by {a}', '{a} ball-pitted {v}'],
+  yeet: ['{a} YEETED {v}', '{v} was yeeted into next week by {a}', '{a} sent {v} to another postcode'],
+  sticky: ['{a} sticky-noted {v} to death. Humiliating.', '{v} got paperworked by {a}', '{a} left {v} a final reminder'],
+  crate: ['{v} opened the wrong crate', '{v} got pranked by a box', '{v} should not have opened that'],
   selfegg: ['{v} egged themselves. Classic.', '{v} scrambled their own brain', '{v} forgot which end of the egg launcher is which'],
   self: ['{v} defeated themselves. Impressive.'],
   voidby: ['{a} yeeted {v} into the void', '{v} was sent to the shadow realm by {a}', '{a} helped {v} find the exit'],
@@ -428,6 +475,7 @@ function feedLine(e) {
   if (e.w === 'sniper' && e.scoped === 0) key = 'noscope';
   if (e.how === 'void') key = e.a ? 'voidby' : 'void';
   else if (e.how === 'fall') key = e.a && e.a !== e.v ? 'fallby' : 'fall';
+  else if (e.w === 'crate') key = 'crate';
   else if (e.how === 'self' || e.a === e.v) key = e.w === 'egg' ? 'selfegg' : 'self';
   const opts = FEED[key] || FEED.pan;
   const line = opts[Math.floor(e.r * opts.length) % opts.length];
@@ -444,6 +492,7 @@ function onEvent(e) {
   switch (e.k) {
     case EV.SHOT: {
       if (e.id === mine) return;
+      shotPings.set(e.id, performance.now());
       const vol = distVol(distTo(e.o));
       renderer.avatars.get(e.id)?.kick();
       if (e.w === 'chicken') {
@@ -452,6 +501,19 @@ function onEvent(e) {
         for (const end of e.e || []) fx.tracer(start, end);
         fx.feathers(start, { x: 0, z: 0 }, 4);
       } else if (e.w === 'egg') sfx.eggLaunch(vol);
+      else if (e.w === 'plunger') sfx.plunger(vol);
+      else if (e.w === 'banana') sfx.throwIt(vol);
+      else if (e.w === 'ball') { if (Math.random() < 0.5) sfx.boing(vol * 0.4); }
+      else if (e.w === 'sticky') { sfx.paper(vol); if (e.e?.[0]) fx.tracer([e.o[0], e.o[1] - 0.2, e.o[2]], e.e[0], 0xff7fbf, 0.2); }
+      else if (e.w === 'blower' || e.w === 'magnet' || e.w === 'yeet') {
+        const av = renderer.avatars.get(e.id);
+        const s = av ? remoteAim(e.id) : null;
+        const f = s ? aimDir(s.yaw, s.pitch) : { x: 0, y: 0, z: 0 };
+        const m = [e.o[0] + f.x * 0.8, e.o[1] - 0.2 + f.y * 0.8, e.o[2] + f.z * 0.8];
+        if (e.w === 'blower') { if (Math.random() < 0.4) sfx.blow(vol); fx.leaves(m, f, 2); }
+        else if (e.w === 'magnet') { if (Math.random() < 0.4) sfx.hum(vol); fx.sparks(m, f, 2); }
+        else { sfx.yeet(vol); fx.puff(m, 1.2); }
+      }
       else if (e.w === 'sniper') {
         sfx.sniper(Math.max(0.35, vol));   // you hear a sniper from everywhere
         if (e.e?.[0]) { fx.tracer([e.o[0], e.o[1] - 0.2, e.o[2]], e.e[0], 0xff5a5a, 0.6); fx.stars(e.e[0], 3, 0.7); }
@@ -483,7 +545,15 @@ function onEvent(e) {
       if (e.w === 'pan') { sfx.bonk(Math.max(0.25, vol)); fx.text(e.p, e.back ? 'BONK!!' : 'BONK', e.back ? '#ff3b3b' : '#ffe03b', e.back ? 1.4 : 0.9); }
       else if (e.big && e.d > 0) fx.text(e.p, COMIC[Math.floor(Math.random() * COMIC.length)], '#ff3bf0', 1.1);
       if ((e.a === mine || e.v === mine) && (e.big || e.back) && e.a !== e.v) hitStop = Math.max(hitStop, e.back ? 0.12 : 0.07);
-      if (e.a === mine && e.v !== mine && e.d > 0) { hud.hit(false); sfx.hitTick(); }
+      if (e.a === mine && e.v !== mine && e.d > 0) {
+        hud.hit(false); sfx.hitTick();
+        // floating damage number: bigger and redder the more it hurt
+        const col = e.d >= 60 ? '#ff3b3b' : e.d >= 30 ? '#ff9a3b' : e.d >= 15 ? '#ffe03b' : '#ffffff';
+        fx.text([e.p[0], e.p[1] + 0.5, e.p[2]], String(e.d), col, Math.min(1.4, 0.55 + e.d / 80), true);
+      }
+      if (e.w === 'sticky' && e.v === mine) hud.stickyNote(e.n ?? 0);
+      if (e.w === 'banana' && e.d > 0) fx.text(e.p, 'SPLAT', '#ffd21f', 0.6);
+      if (e.w === 'yeet' && e.d > 0) fx.text([e.p[0], e.p[1] + 1, e.p[2]], 'YEET!', '#8a3bff', 1.3);
       if (e.v === mine) {
         hud.hurt();
         sfx.oof(0.8);
@@ -507,7 +577,10 @@ function onEvent(e) {
         if (mineAv?.rag) mineAv.rag.follow = false;
         const by = e.a && e.a !== mine ? `by ${tagOf(e.a)} with the ${esc(WEAPONS[e.w]?.name ?? 'void')}` : e.how === 'void' ? 'by gravity' : 'by yourself. Wow.';
         const title = e.how === 'back' ? 'YOU GOT BONKED' : e.how === 'void' ? 'YOU FELL OFF' : e.how === 'fall' ? 'GRAVITY WINS' : e.how === 'self' ? 'YOU PLAYED YOURSELF'
-          : { pan: 'YOU GOT PANNED', chicken: 'YOU GOT CLUCKED', egg: 'YOU GOT EGGED', sniper: e.scoped === 0 ? 'NO-SCOPED. OUCH.' : 'YOU GOT SNIPED' }[e.w] || 'YOU DIED (LOL)';
+          : e.w === 'crate' ? 'THE BOX WON'
+          : { pan: 'YOU GOT PANNED', chicken: 'YOU GOT CLUCKED', egg: 'YOU GOT EGGED', sniper: e.scoped === 0 ? 'NO-SCOPED. OUCH.' : 'YOU GOT SNIPED',
+              plunger: 'YOU GOT PLUNGED', blower: 'GONE WITH THE WIND', magnet: 'TOO ATTRACTIVE', banana: 'BANANA\'D', ball: 'DRIBBLED',
+              yeet: 'YOU GOT YEETED', sticky: 'DEATH BY PAPERWORK' }[e.w] || 'YOU DIED (LOL)';
         hud.death(true, by, title);
         hud.killcam(true, e.a && e.a !== mine ? `${tagOf(e.a)} got you with the ${esc(WEAPONS[e.w]?.name ?? (e.w === 'fall' ? 'floor' : e.w))}` : 'you did this to yourself');
         hitStop = 0.15;
@@ -540,8 +613,39 @@ function onEvent(e) {
       if (mk) fx.text([mk.p[0], mk.p[1] + 1.2, mk.p[2]], `+${e.a}`, '#3bff6f', 0.8);
       break;
     }
+    case EV.PLUNGE: {
+      sfx.suction(distVol(distTo(e.p)));
+      const av = renderer.avatars.get(e.id);
+      if (av) {
+        const c = av.root.position;
+        fx.tracer([c.x, c.y + 0.3, c.z], e.p, 0x7a4a22, 0.35);
+      }
+      fx.text(e.p, 'THWOOP!', '#ff3b3b', 0.7);
+      break;
+    }
+    case EV.SLIP: {
+      sfx.slide(Math.max(0.3, distVol(distTo(e.p))));
+      fx.text([e.p[0], e.p[1] + 1.5, e.p[2]], 'WHOOPS!', '#ffd21f', 1);
+      renderer.avatars.get(e.id)?.spin?.();
+      if (e.id === mine) renderer.addShake(0.5);
+      break;
+    }
+    case EV.CRATE: {
+      const c = MAPS[game.mapId].crates[e.i];
+      if (!c) break;
+      const at = [c.p[0], c.p[1] + 0.6, c.p[2]];
+      if (e.w === 'trap') {
+        sfx.splat(Math.max(0.3, distVol(distTo(at)))); fx.puff(at, 2, 0x8a3bff); fx.text([at[0], at[1] + 1, at[2]], 'IT WAS A TRAP', '#ff3bf0', 1.1);
+        if (e.id === mine) hud.toast('The crate was a trap. Obviously.');
+      } else {
+        sfx.pickup(Math.max(0.3, distVol(distTo(at)))); fx.puff(at, 1, 0xffe03b);
+        if (e.id === mine) hud.toast(`Mystery crate: ${WEAPONS[e.w].name}!`);
+        else hud.chat(null, null, `${nameOf(e.id)} got the ${WEAPONS[e.w].name} from a mystery crate.`);
+      }
+      break;
+    }
     case EV.SPAWN:
-      if (e.id === mine) { endKillcam(); hud.death(false); hud.clearYolk(); sfx.pop(0.7); }
+      if (e.id === mine) { endKillcam(); hud.death(false); hud.clearYolk(); hud.clearNotes(); sfx.pop(0.7); }
       break;
   }
 }
@@ -580,98 +684,18 @@ let promptText = '';
 function updatePrompt(st) {
   let txt = '';
   if (!me.dead) {
+    MAPS[game.mapId].crates.forEach((c, i) => {
+      if (!txt && game.crates[i] && Math.hypot(st.x - c.p[0], (st.y - PLAYER.halfHeight) - (c.p[1] + 0.6), st.z - c.p[2]) < 1.9) txt = '<b>E</b> open the mystery crate';
+    });
     const list = MAPS[game.mapId].pedestals;
     for (let i = 0; i < list.length; i++) {
       const pd = list[i];
       if (!game.peds[i]) continue;
       const d = Math.hypot(st.x - pd.p[0], (st.y - PLAYER.halfHeight) - (pd.p[1] + 0.6), st.z - pd.p[2]);
-      if (d < 1.8) { txt = st.slots.includes(pd.w) ? '' : `<b>E</b> grab the ${esc(WEAPONS[pd.w].name)}`; break; }
+      if (d < 1.8 && !txt) { txt = st.slots.includes(pd.w) ? '' : `<b>E</b> grab the ${esc(WEAPONS[pd.w].name)}`; break; }
     }
   }
   if (txt !== promptText) { promptText = txt; promptEl.innerHTML = txt; promptEl.style.display = txt ? 'block' : 'none'; }
-}
-
-// ---------- host-only secret menu (F4). Nobody else gets told. ----------
-const cheats = { aimbot: false, god: false, miss: new Set() };
-let cheatsOpen = false;
-const cheatsEl = $('cheats');
-input.keyHandlers.F4 = (e) => {
-  e.preventDefault?.();
-  if (!game.joined || game.myId !== game.hostId) return;   // not the host: F4 does nothing at all
-  if (cheatsOpen) closeCheats(); else openCheats();
-};
-input.keyHandlers.Escape = () => { if (cheatsOpen) closeCheats(); };
-function openCheats() {
-  cheatsOpen = true;
-  net.send(C2S.CHEAT, { c: 'state' });
-  renderCheats();
-  cheatsEl.classList.remove('hidden');
-  document.exitPointerLock?.();
-}
-function closeCheats() {
-  cheatsOpen = false;
-  cheatsEl.classList.add('hidden');
-  input.lock();
-}
-cheatsEl.addEventListener('click', (e) => {
-  e.stopPropagation();
-  const b = e.target.closest('button');
-  if (!b) return;
-  const a = b.dataset.a;
-  if (a === 'aimbot') { cheats.aimbot = !cheats.aimbot; renderCheats(); }
-  else if (a === 'close') closeCheats();
-  else net.send(C2S.CHEAT, { c: a, id: Number(b.dataset.id) || 0, w: b.dataset.w });
-});
-function renderCheats() {
-  if (!cheatsOpen) return;
-  if (game.myId !== game.hostId) { cheatsOpen = false; cheatsEl.classList.add('hidden'); return; }
-  const on = (x) => (x ? 'on' : '');
-  let h = `<h3>DEBUG</h3>
-    <div class="row">Aimbot (hold mouse)<button data-a="aimbot" class="${on(cheats.aimbot)}">${cheats.aimbot ? 'ON' : 'off'}</button></div>
-    <div class="row">God mode<button data-a="god" class="${on(cheats.god)}">${cheats.god ? 'ON' : 'off'}</button></div>
-    <div class="row">Heal me<button data-a="heal">heal</button></div>
-    <div class="sec">Give weapon</div><div class="row">` +
-    ['chicken', 'egg', 'sniper'].map((w) => `<button data-a="give" data-w="${w}">${esc(WEAPONS[w].name.split(' ').slice(-1)[0])}</button>`).join('') +
-    `</div><div class="sec">Players</div>`;
-  const others = [...game.players.values()].filter((p) => p.id !== game.myId);
-  if (!others.length) h += `<div class="row" style="color:#777">nobody else here</div>`;
-  for (const p of others) {
-    const m = cheats.miss.has(p.id);
-    h += `<div class="row"><span class="name" style="color:${p.color}">${esc(p.name)}</span>
-      <span><button data-a="miss" data-id="${p.id}" class="${on(m)}" title="everything they shoot misses">${m ? 'misses' : 'normal'}</button>
-      <button data-a="yeet" data-id="${p.id}">yeet</button></span></div>`;
-  }
-  h += `<div class="row" style="margin-top:10px"><span style="color:#666">F4 / Esc to close</span><button data-a="close">close</button></div>`;
-  cheatsEl.innerHTML = h;
-}
-
-// Aimbot: while a mouse button is held, lock onto the visible enemy closest to the crosshair.
-// You aim where they're drawn, and lag compensation does the rest.
-function aimbot(b) {
-  if (!(b & (BTN.FIRE | BTN.ALT | BTN.MELEE)) || me.dead) return;
-  const st = me.st;
-  const o = v3(st.x, st.y + eyeHeight(st), st.z);
-  const f = aimDir(input.yaw, input.pitch);
-  let best = null, bestDot = Math.cos(1.2);
-  for (const [id, av] of renderer.avatars) {
-    if (id === game.myId || !av.root.visible || av.rag) continue;
-    const c = av.root.position;
-    const t = v3(c.x, c.y + 0.15, c.z);
-    const dx = t.x - o.x, dy = t.y - o.y, dz = t.z - o.z, d = Math.hypot(dx, dy, dz);
-    if (d < 0.1) continue;
-    const dir = v3(dx / d, dy / d, dz / d);
-    const dot = dir.x * f.x + dir.y * f.y + dir.z * f.z;
-    if (dot < bestDot) continue;
-    if (worldRayDist(R, world, o, dir, d) < d - 0.4) continue;   // behind a wall
-    bestDot = dot; best = { dx, dy, dz };
-  }
-  if (!best) return;
-  const yaw = Math.atan2(-best.dx, -best.dz), pitch = Math.atan2(best.dy, Math.hypot(best.dx, best.dz));
-  if (b & (BTN.FIRE | BTN.MELEE)) { input.yaw = yaw; input.pitch = pitch; return; }   // shooting: snap
-  let dyaw = yaw - input.yaw;                                                      // scoping: glide
-  while (dyaw > Math.PI) dyaw -= Math.PI * 2;
-  while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-  input.yaw += dyaw * 0.35; input.pitch += (pitch - input.pitch) * 0.35;
 }
 
 // ---------- remote interpolation ----------
@@ -708,6 +732,12 @@ function sampleRemote(id, rt) {
     w: heldWeapon(eb),
   };
 }
+// latest known aim of a remote player (for drawing their blower/magnet effects)
+function remoteAim(id) {
+  const snap = game.snaps[game.snaps.length - 1];
+  const e = snap?.byId.get(id);
+  return e ? { yaw: e[PS.YAW], pitch: e[PS.PITCH] } : null;
+}
 function heldWeapon(e) { return weaponByIdx(e[PS.SLOT] ? e[PS.S1] : e[PS.S0]).id; }
 function pack(e, ex) {
   return {
@@ -727,7 +757,8 @@ function renderProjectiles() {
     for (const p of snap.pr) {
       const g = weaponByIdx(p[PR.W]).gravity || 0;
       renderer.setProjectile(p[PR.ID], p[PR.W],
-        p[PR.X] + p[PR.VX] * t, p[PR.Y] + p[PR.VY] * t - 0.5 * g * t * t, p[PR.Z] + p[PR.VZ] * t);
+        p[PR.X] + p[PR.VX] * t, p[PR.Y] + p[PR.VY] * t - 0.5 * g * t * t, p[PR.Z] + p[PR.VZ] * t,
+        p[PR.VX], p[PR.VY] - g * t, p[PR.VZ]);
     }
   }
   renderer.sweepProjectiles();
@@ -871,6 +902,8 @@ function frame(now) {
     ragdolls?.step(vdt);
     pedestals.update(vdt);
     medkits.update(vdt);
+    crates.update(vdt);
+    minimap.draw(pos, input.yaw, st, game, renderer.avatars, shotPings, dt);
     renderProjectiles();
 
     const newest = game.snaps.length ? game.snaps[game.snaps.length - 1].tm : 0;

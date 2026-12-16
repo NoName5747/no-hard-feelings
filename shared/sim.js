@@ -19,10 +19,11 @@ export function simulateInput(st, inp, ctx, onAction) {
   const res = stepWeapons(st, inp.b, helpless);
   if (res.swapped) st.flags &= ~PF.SCOPED;
   if (onAction && (res.fire || res.melee || res.swapped)) onAction(res);
-  if (res.fire === 'chicken') {
-    // the chicken kicks like a mule: push the shooter backwards
+  const fw = res.fire && WEAPONS[res.fire];
+  if (fw && fw.selfPush) {
+    // the chicken (and the yeet cannon) kick like a mule: push the shooter backwards
     const f = aimDir(inp.yaw, inp.pitch);
-    const k = WEAPONS.chicken.selfPush;
+    const k = fw.selfPush;
     st.vx -= f.x * k; st.vz -= f.z * k;
     if (f.y < -0.5) st.vy = Math.max(st.vy, -f.y * k * 1.4);  // shotgun-jump off the floor
   }

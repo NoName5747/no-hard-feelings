@@ -3,10 +3,10 @@
 A really stupid LAN party shooter for 2–8 friends. Bonk them, bully them, apologise later (optional).
 Everything runs in the browser. The host runs one Node.js process, and everybody else opens a URL.
 
-> **Status:** Milestone 3 of 7, plus a bonus update. Connect, run around and hurt each other with a frying pan, a rubber
-> chicken shotgun, an egg rocket launcher and a one-shot sniper rifle. Two maps (a small gym and a big backyard),
-> picked by the host. Medkits lie around to heal up. Big hits send you flying, and dying turns you into a
-> ragdoll with a slow-motion kill-cam and a sad trombone. More weapons and bullying arrive in later milestones.
+> **Status:** Milestone 4 of 7. Eleven stupid weapons (frying pan, rubber chicken shotgun, egg rockets, plunger,
+> leaf blower, banana peels, magnet, bouncy ball minigun, yeet cannon, sticky notes, one-shot sniper) on pedestals,
+> plus mystery crates. Three maps picked by the host: a small gym, a big backyard and a huge two-floor megastore.
+> A minimap, damage numbers, medkits, knockback, ragdolls and a slow-motion kill-cam. Bullying arrives in milestone 5.
 
 ---
 
@@ -52,7 +52,8 @@ The first player to join is the host (👑).
 | Tab (hold) | scoreboard |
 | V | toggle 3rd-person camera (admire yourself) |
 | Right click (hold) | look down the sniper scope |
-| E | pick up the weapon on a pedestal (replaces the one in your hands) |
+| E | pick up the weapon on a pedestal (replaces the one in your hands), or open a mystery crate |
+| M | small / big minimap |
 | F3 | network debug overlay |
 | F7 | graphics quality: auto → pretty → normal → potato |
 | 1–4 | emotes (later milestones) |
@@ -66,25 +67,41 @@ Everyone else sees which map is on.
 | Map | What's there |
 |---|---|
 | **Sweaty Gym** | Small and cramped. Bleachers, a ramp to a balcony (sniper pedestal on it), dodgeball nets. |
+| **Bargain Megastore** | Huge (120 × 90 m) and fully indoors: a giant store with two floors. Ground floor: a shelf maze, a warehouse with box stacks, a wall of TVs and the checkouts. Take the escalators or the bounce pad in the fountain atrium up to the offices, the bed department (the beds are trampolines), the food court and the sports department. Glass railings around the atrium. |
 | **Backyard Bonanza** | Big (about 100 × 80 m). A two-storey house with a roof terrace (climb the crates to the attic roof: sniper nest), a treehouse (take the pink bounce pad next to it: second sniper), a swimming pool (swim with Space; falling into it never hurts), hedges for cover, a shed and a giant garden gnome. The east side is an open cliff. Don't go east. |
 
 **Bounce pads** (pink squares) launch you straight up.
 
-**Medkits** (white boxes with a red cross) are scattered around every map. Walk over one while hurt to get +50 self-esteem.
-It comes back 20 seconds later. Falling never hurts, no matter how high.
+**Medkits** (white boxes with a red cross) are rare: 2 in the gym, 4 on the big maps. Walk over one while hurt to get
++50 self-esteem. It comes back 20 seconds later. Falling never hurts, no matter how high.
 
-## Weapons (so far)
+**Minimap** (top left) turns with you, so up is always where you're looking. It shows the walls of the floor you're on,
+medkits (red cross), pedestals (yellow) and crates (purple). Other players only show up for 2 seconds after they fire,
+so being quiet keeps you hidden. Press **M** for a bigger one.
+
+## Weapons
 
 Everyone spawns with the **Rubber Chicken Shotgun** and the **Egg Rocket Launcher**, plus the **Frying Pan** on F.
 Better toys sit on **pedestals** (a yellow podium with a weapon spinning above it). Walk up and press **E**: it replaces
-the weapon in your hands. A pedestal refills 25 seconds after someone grabs it, and you lose pedestal weapons when you die.
-The other dumb weapons come in milestone 4.
+the weapon in your hands. A pedestal refills 15–25 seconds after someone grabs it, and you lose pedestal weapons when you die.
+
+**Mystery crates** (purple boxes with a "?") give you a random weapon when you press **E**. Sometimes it's a trap and it
+explodes in your face. A crate comes back 30 seconds later.
+
+When you hit someone, the damage pops up as a number above them (bigger number, bigger and redder text).
 
 | Weapon | What it does |
 |---|---|
 | **Frying Pan** (F) | Melee bonk, 34 damage. Hit someone **from behind** and they're knocked out instantly, with a BONK and a DING that everybody hears. |
 | **Rubber Chicken Shotgun** | 9 pellets, short range, huge knockback, screams every shot. It kicks you backwards too. Shoot the floor to shotgun-jump. |
 | **Egg Rocket Launcher** | Slow lobbed egg with a big splash. Victims get yolk all over their screen. It hurts you too (half damage), so you can egg-jump. |
+| **Plunger Launcher** | Fires a plunger on a rope. Hit a player and it yanks them toward you. Hit a wall and it reels **you** in, so it's also a grappling hook. |
+| **Leaf Blower** | No damage at all. Blows people (and leaves) away. Perfect for pushing someone off the cliff, out of a window or into the pool. |
+| **Banana Peel Grenade** | Lobbed banana. It leaves a peel on the floor; whoever steps on it next goes sliding and spinning. Peels last 25 seconds, and yours can trip you too. |
+| **Magnet Gun** | The opposite of the blower: pulls people toward you. Drag them into your frying pan. |
+| **Bouncy Ball Minigun** | Sprays rubber balls that bounce off walls up to 4 times. Low damage each, very high fire rate. |
+| **Yeet Cannon** | A blast of air that launches whoever is in front of you very far and very high. Long cooldown, and it kicks you back. |
+| **Sticky Note Pistol** | Weak and fast. Every hit slaps a rude sticky note on the victim's screen for a few seconds. |
 | **Long Boi 3000** (pedestal only) | Sniper. One hit kills, at any range. Hold **right click** to scope in (big zoom, slower mouse, slower walk); scoped shots go exactly where the dot is. Shots from the hip wobble. While scoped, everyone else sees a red laser and a lens glint coming from you. Slow to reload. Kill feed shows the distance, and NO-SCOPES get called out. |
 
 You have 100 HP (labelled "SELF-ESTEEM") and respawn 3 seconds after dying. A kill is worth 1 point.
@@ -97,6 +114,7 @@ The game asks "Leave site?" first. If you want to be safe, crouch with **C** ins
 ## Pain & suffering
 
 - **Knockback:** big hits (point-blank chicken, a direct egg, the sniper) send you flying, but you stay in control.
+- **Banana slips:** step on a peel and you go skidding and twirling, with a WHOOPS! everybody hears.
 - **Ragdolls:** when you die, your body turns into a floppy noodle.
 - **Kick the corpse:** dead bodies can be shot, panned and egged around. Run into one to punt it.
   No damage, just disrespect.
@@ -184,7 +202,7 @@ To remove it later: `sudo ufw delete allow 3000/tcp`.
 1. ✅ LAN connect, movement, prediction + interpolation
 2. ✅ Frying pan + 2 weapons, health, death, respawn, kill feed
 3. ✅ Ragdolls, knockback, kill-cam, sad trombone
-4. All the dumb weapons + pedestals + mystery crate
+4. ✅ All the dumb weapons + pedestals + mystery crate
 5. Bullying mechanics, hat towers, Nemesis
 6. Random events + office and rooftop maps
 7. Lobby, game modes, awards screen, polish

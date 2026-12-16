@@ -5,7 +5,7 @@ import { C2S, S2C, EV, PF, BTN, encode, sanitizeName, r4, PROTOCOL_VERSION } fro
 import { MAPS, DEFAULT_MAP } from '../shared/maps.js';
 import { makeController, makePlayerCollider, newMoveState, stepMove } from '../shared/movement.js';
 import { simulateInput } from '../shared/sim.js';
-import { WEAPONS, MAX_HP, RESPAWN_TICKS, START_SLOTS, initWeaponState } from '../shared/weapons-config.js';
+import { WEAPONS, MAX_HP, RESPAWN_TICKS, START_SLOTS, CRATE_LOOT, initWeaponState } from '../shared/weapons-config.js';
 import { WeaponSystem } from './weapons.js';
 import { createWorld } from './physics.js';
 
@@ -18,6 +18,8 @@ const LAST_HIT_CREDIT_TICKS = 5 * TICK_RATE; // knocked into the void within 5 s
 const MEDKIT_HEAL = 50;
 const MEDKIT_RESPAWN_TICKS = 20 * TICK_RATE;
 const MEDKIT_RADIUS = 1.2;
+const CRATE_RESPAWN_TICKS = 30 * TICK_RATE;
+const MAX_PEELS = 8;
 
 export class Game {
   constructor(R) {
@@ -30,9 +32,6 @@ export class Game {
     this.events = [];
     this.scoresDirty = false;
     this.weapons = new WeaponSystem(this);
-    // Host-only secret cheats. Nobody else is ever told about any of this.
-    this.godIds = new Set();    // can't be hurt
-    this.missIds = new Set();   // everything these players shoot misses
     this.loadMap(DEFAULT_MAP);
   }
 
@@ -51,6 +50,9 @@ export class Game {
     this.killY = this.map.killY ?? PLAYER.killY;
     this.peds = this.map.pedestals.map(() => ({ ready: true, at: 0 }));
     this.kits = this.map.medkits.map(() => ({ ready: true, at: 0 }));
+    this.crates = this.map.crates.map(() => ({ ready: true, at: 0 }));
+    this.peels = [];     // banana peels on the floor: {id, x, y, z, owner, until}
+    this.nextPeelId = 1;
     for (const p of this.players.values()) {
       p.col = makePlayerCollider(this.R, this.world, [p.st.x, p.st.y, p.st.z]);
       this.respawn(p);
@@ -67,13 +69,85 @@ export class Game {
       p.queue = [];       // inputs made in the old map make no sense here
     }
     this.events = [];
-    this.broadcast(S2C.MAP, { map: id, peds: this.pedState(), kits: this.kitState() });
+    this.broadcast(S2C.MAP, { map: id, peds: this.pedState(), kits: this.kitState(), crates: this.crateState() });
     this.scoresDirty = true;
     console.log(`[map] switched to ${this.map.name}`);
   }
 
   pedState() { return this.peds.map((s) => (s.ready ? 1 : 0)); }
   kitState() { return this.kits.map((s) => (s.ready ? 1 : 0)); }
+  crateState() { return this.crates.map((s) => (s.ready ? 1 : 0)); }
+  hazState() { return this.peels.map((h) => [h.id, r4(h.x), r4(h.y), r4(h.z)]); }
+
+  // Push/pull without damage (leaf blower, magnet). Still counts for void-kill credit.
+  shove(v, attacker, w, k) {
+    if (v.dead) { v.st.vx += k.x; v.st.vz += k.z; return; }
+    v.st.vx += k.x; v.st.vz += k.z;
+    // cap the sideways speed so holding the trigger doesn't reach light speed
+    const hs = Math.hypot(v.st.vx, v.st.vz);
+    if (hs > 14) { v.st.vx *= 14 / hs; v.st.vz *= 14 / hs; }
+    if (k.y > 0) v.st.vy = Math.max(v.st.vy, k.y);
+    if (k.y > 0.2) v.st.flags &= ~PF.GROUNDED;
+    if (attacker && attacker !== v) v.lastHit = { id: attacker.id, w, tick: this.tick };
+  }
+
+  addPeel(x, y, z, owner) {
+    this.peels.push({ id: this.nextPeelId++, x, y, z, owner, until: this.tick + Math.round(WEAPONS.banana.peelLife * TICK_RATE), armAt: this.tick + 30 });
+    if (this.peels.length > MAX_PEELS) this.peels.shift();
+    this.broadcast(S2C.HAZ, { h: this.hazState() });
+  }
+
+  // Step on a peel: you go sliding (fast, a bit up) wherever you were heading. You keep control.
+  stepPeels() {
+    if (!this.peels.length) return;
+    let changed = false;
+    const w = WEAPONS.banana;
+    for (let i = this.peels.length - 1; i >= 0; i--) {
+      const h = this.peels[i];
+      if (this.tick > h.until) { this.peels.splice(i, 1); changed = true; continue; }
+      for (const p of this.players.values()) {
+        if (p.dead) continue;
+        if (p.id === h.owner && this.tick < h.armAt) continue;
+        const feet = p.st.y - PLAYER.halfHeight - PLAYER.radius;
+        if (Math.hypot(p.st.x - h.x, p.st.z - h.z) > 0.75 || Math.abs(feet - h.y) > 0.6) continue;
+        const sp = Math.hypot(p.st.vx, p.st.vz);
+        const dx = sp > 0.5 ? p.st.vx / sp : -Math.sin(p.st.yaw), dz = sp > 0.5 ? p.st.vz / sp : -Math.cos(p.st.yaw);
+        p.st.vx = dx * w.slipSpeed; p.st.vz = dz * w.slipSpeed; p.st.vy = 5;
+        p.st.flags &= ~PF.GROUNDED;
+        this.event({ k: EV.SLIP, id: p.id, p: [r4(h.x), r4(h.y), r4(h.z)], by: h.owner });
+        const thrower = this.players.get(h.owner) || null;
+        this.damage(p, thrower, w.slipDamage, 'banana', { point: { x: h.x, y: h.y + 0.2, z: h.z }, how: thrower === p ? 'self' : undefined });
+        this.peels.splice(i, 1); changed = true;
+        break;
+      }
+    }
+    if (changed) this.broadcast(S2C.HAZ, { h: this.hazState() });
+  }
+
+  // E on a mystery crate: random weapon, or a nasty surprise.
+  tryCrate(p) {
+    if (p.dead) return false;
+    const st = p.st;
+    for (let i = 0; i < this.crates.length; i++) {
+      if (!this.crates[i].ready) continue;
+      const c = this.map.crates[i];
+      if (Math.hypot(st.x - c.p[0], (st.y - PLAYER.halfHeight) - (c.p[1] + 0.6), st.z - c.p[2]) > 1.9) continue;
+      let total = 0;
+      for (const [, wt] of CRATE_LOOT) total += wt;
+      let r = Math.random() * total, pick = 'trap';
+      for (const [id, wt] of CRATE_LOOT) { if ((r -= wt) < 0) { pick = id; break; } }
+      this.crates[i] = { ready: false, at: this.tick + CRATE_RESPAWN_TICKS };
+      this.event({ k: EV.CRATE, id: p.id, i, w: pick });
+      if (pick === 'trap') {
+        const d = norm2(st.x - c.p[0], st.z - c.p[2]);
+        this.damage(p, null, 35, 'crate', { point: { x: c.p[0], y: c.p[1] + 0.6, z: c.p[2] }, knock: { x: d.x * 9, y: 9, z: d.z * 9 } });
+      } else if (st.slots.includes(pick)) st.slot = st.slots.indexOf(pick);
+      else { st.slots[st.slot] = pick; st.cd = Math.max(st.cd, 20); }
+      this.broadcast(S2C.CRATES, { crates: this.crateState() });
+      return true;
+    }
+    return false;
+  }
 
   // Walk over a medkit to heal (only if you're actually hurt).
   stepMedkits() {
@@ -100,48 +174,7 @@ export class Game {
     if (changed) this.broadcast(S2C.KITS, { kits: this.kitState() });
   }
 
-  // ---------- host cheats (shh) ----------
-  cheat(h, msg) {
-    const target = this.players.get(msg.id | 0);
-    switch (msg.c) {
-      case 'god':
-        if (this.godIds.has(h.id)) this.godIds.delete(h.id); else this.godIds.add(h.id);
-        break;
-      case 'miss':
-        if (!target) return;
-        if (this.missIds.has(target.id)) this.missIds.delete(target.id); else this.missIds.add(target.id);
-        break;
-      case 'give': {
-        const w = WEAPONS[msg.w];
-        if (!w || h.dead) return;
-        const st = h.st;
-        if (st.slots.includes(w.id)) st.slot = st.slots.indexOf(w.id);
-        else st.slots[st.slot] = w.id;
-        st.cd = Math.max(st.cd, 10);
-        break;
-      }
-      case 'heal':
-        if (!h.dead) h.hp = MAX_HP;
-        break;
-      case 'yeet': {
-        // launch someone into orbit. No kill credit, so it just looks like bad luck.
-        if (!target || target.dead) return;
-        const a = Math.random() * Math.PI * 2;
-        target.st.vx += Math.cos(a) * 7; target.st.vz += Math.sin(a) * 7;
-        target.st.vy = 21;
-        target.st.flags &= ~PF.GROUNDED;
-        break;
-      }
-      case 'state':
-        break;
-      default:
-        return;
-    }
-    this.sendCheats(h);
-  }
-  sendCheats(h) {
-    this.send(h, S2C.CHEATS, { god: this.godIds.has(h.id), miss: [...this.missIds] });
-  }
+
 
   // E near a loaded pedestal: swap the weapon in your hands for it.
   tryPickup(p) {
@@ -203,9 +236,6 @@ export class Game {
           this.setMap(msg.map);
         }
         break;
-      case C2S.CHEAT:
-        if (p.id === this.hostId) this.cheat(p, msg);   // everyone else: silently ignored
-        break;
       case C2S.CHAT: {
         const m = typeof msg.m === 'string' ? msg.m.replace(/[\u0000-\u001f]/g, '').slice(0, 140).trim() : '';
         if (m) this.broadcast(S2C.CHAT, { id: p.id, m });
@@ -218,8 +248,6 @@ export class Game {
     if (!conn.joined) return;
     const p = conn.player;
     this.players.delete(p.id);
-    this.godIds.delete(p.id);
-    this.missIds.delete(p.id);
     if (p.col) this.world.removeCollider(p.col, false);
     this.broadcast(S2C.LEAVE, { id: p.id });
     if (this.hostId === p.id) {
@@ -270,7 +298,7 @@ export class Game {
 
     this.send(p, S2C.WELCOME, {
       version: PROTOCOL_VERSION,
-      id, hostId: this.hostId, tick: this.tick, time: this.now(), map: this.mapId, peds: this.pedState(), kits: this.kitState(),
+      id, hostId: this.hostId, tick: this.tick, time: this.now(), map: this.mapId, peds: this.pedState(), kits: this.kitState(), crates: this.crateState(), haz: this.hazState(),
       maps: Object.values(MAPS).map((m) => ({ id: m.id, name: m.name })),
       players: [...this.players.values()].map(info),
     });
@@ -308,9 +336,6 @@ export class Game {
   // ---------- combat ----------
   /** Hurt someone. attacker may be null (world). opts: {point, knock:{x,y,z}, back} */
   damage(v, attacker, amount, w, opts = {}) {
-    // host cheats: god mode, and jinxed players whose shots never land
-    if (this.godIds.has(v.id) && !v.dead) return;
-    if (attacker && attacker !== v && this.missIds.has(attacker.id)) return;
     const st = v.st;
     let big = false;
     if (opts.knock) {
@@ -334,7 +359,7 @@ export class Game {
     v.stats.damageTaken += dmg;
     if (attacker === v) v.stats.selfDamage += dmg;
     if (attacker && attacker !== v) v.lastHit = { id: attacker.id, w, tick: this.tick };
-    this.event({ k: EV.HIT, a: attacker ? attacker.id : 0, v: v.id, d: dmg, w, p: P3, back: opts.back ? 1 : 0, big: big ? 1 : 0 });
+    this.event({ k: EV.HIT, a: attacker ? attacker.id : 0, v: v.id, d: dmg, w, p: P3, back: opts.back ? 1 : 0, big: big ? 1 : 0, ...(opts.note != null ? { n: opts.note } : {}) });
     if (v.hp <= 0) this.kill(v, attacker, w, opts.how || (opts.back ? 'back' : attacker === v ? 'self' : 'normal'), opts.extra);
   }
 
@@ -375,7 +400,7 @@ export class Game {
         simulateInput(p.st, inp, ctx, (res) => this.weapons.onAction(p, inp, res));
         p.ackSeq = inp.seq;
         n++;
-        if (pressedE) this.tryPickup(p);
+        if (pressedE && !this.tryCrate(p)) this.tryPickup(p);
       }
       if (n === 0) {
         // Client went quiet (frozen / crashed): keep gravity going so nobody hovers.
@@ -401,6 +426,13 @@ export class Game {
     }
     this.kickCorpses();
     this.stepMedkits();
+    this.stepPeels();
+    for (let i = 0; i < this.crates.length; i++) {
+      if (!this.crates[i].ready && this.tick >= this.crates[i].at) {
+        this.crates[i].ready = true;
+        this.broadcast(S2C.CRATES, { crates: this.crateState() });
+      }
+    }
     for (let i = 0; i < this.peds.length; i++) {
       if (!this.peds[i].ready && this.tick >= this.peds[i].at) {
         this.peds[i].ready = true;
@@ -470,6 +502,11 @@ export class Game {
       if (p.id !== exceptId && p.ws.readyState === 1) p.ws.send(data);
     }
   }
+}
+
+function norm2(x, z) {
+  const l = Math.hypot(x, z);
+  return l > 1e-6 ? { x: x / l, z: z / l } : { x: 0, z: 0 };
 }
 
 function info(p) {

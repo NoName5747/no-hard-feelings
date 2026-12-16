@@ -10,7 +10,6 @@ export const C2S = {
   PING: 'ping',       // { c: clientTimeMs }
   CHAT: 'chat',       // { m: text }
   SET_MAP: 'setmap',  // { map }   host only: switch map (resets the round)
-  CHEAT: 'cheat',     // { c, v?, id?, w? }  host only, and nobody else is told. Shh.
 };
 
 // Server -> Client
@@ -28,7 +27,8 @@ export const S2C = {
   MAP: 'map',         // { map, peds }  the host switched maps: rebuild everything
   PEDS: 'peds',       // { peds: [0|1...] }  which weapon pedestals currently hold a weapon
   KITS: 'kits',       // { kits: [0|1...] }  which medkits are currently there
-  CHEATS: 'cheats',   // { god, miss: [ids] }  cheat state, sent to the host only
+  CRATES: 'crates',   // { crates: [0|1...] }  which mystery crates are currently there
+  HAZ: 'haz',         // { h: [[id, x, y, z], ...] }  banana peels lying on the floor
 };
 
 // Gameplay event kinds inside S2C.EVENTS. Positions are [x,y,z].
@@ -41,6 +41,9 @@ export const EV = {
   SPAWN: 'spawn',     // { id }                        respawned
   PICKUP: 'pickup',   // { id, w, i }                  player id took weapon w from pedestal i
   HEAL: 'heal',       // { id, i, a }                  player id grabbed medkit i and healed a hp
+  PLUNGE: 'plunge',   // { id, p, v? }                 id's plunger stuck at p (to player v, or a wall)
+  SLIP: 'slip',       // { id, p, by }                 id slipped on a banana peel (thrown by `by`)
+  CRATE: 'crate',     // { id, i, w }                  id opened crate i and got w (or 'trap')
 };
 
 // Input button bitmask

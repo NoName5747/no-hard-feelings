@@ -35,6 +35,45 @@ export const WEAPONS = {
     zoomFov: 20, scopedSpeed: 0.55,
     pedestal: true,           // not in the starting loadout: grab it from a pedestal
   },
+  plunger: {
+    id: 'plunger', idx: 4, name: 'Plunger Launcher', kind: 'projectile',
+    speed: 32, gravity: 3, life: 1.6, radius: 0.18,
+    damage: 20, cooldown: 45,
+    pull: 14,                 // hit a player: yank them to you
+    reel: 22,                 // hit a wall: yank YOU to it
+  },
+  blower: {
+    id: 'blower', idx: 5, name: 'Leaf Blower', kind: 'cone',
+    range: 9, coneDeg: 28, cooldown: 4, damage: 0,
+    push: 3.2, lift: 3.2,     // per puff, ~15 puffs a second. Lifts you off the floor, so friction can't save you
+  },
+  banana: {
+    id: 'banana', idx: 6, name: 'Banana Peel Grenade', kind: 'projectile',
+    speed: 15, gravity: 14, life: 4, radius: 0.2,
+    damage: 15, cooldown: 50,
+    slipSpeed: 15, slipDamage: 10, peelLife: 25,   // the peel stays on the floor waiting for a victim
+  },
+  magnet: {
+    id: 'magnet', idx: 7, name: 'Magnet Gun', kind: 'cone',
+    range: 18, coneDeg: 22, cooldown: 4, damage: 0,
+    push: -2.6, lift: 2.8,    // negative push = pull them towards you (then pan them)
+  },
+  ball: {
+    id: 'ball', idx: 8, name: 'Bouncy Ball Minigun', kind: 'projectile',
+    speed: 28, gravity: 12, life: 2.2, radius: 0.15,
+    damage: 7, cooldown: 6, knockback: 2.2, lift: 0.6,
+    bounces: 4, spread: 0.045,
+  },
+  yeet: {
+    id: 'yeet', idx: 9, name: 'Yeet Cannon', kind: 'cone',
+    range: 8, coneDeg: 30, cooldown: 90,
+    damage: 12, knockback: 26, lift: 12,   // barely hurts. Sends them to another postcode
+    selfPush: 7,
+  },
+  sticky: {
+    id: 'sticky', idx: 10, name: 'Sticky Note Pistol', kind: 'hitscan',
+    damage: 9, range: 60, cooldown: 15,    // weak, but plasters notes over their screen
+  },
 };
 export const WEAPON_LIST = Object.values(WEAPONS).sort((a, b) => a.idx - b.idx);
 export const weaponByIdx = (i) => WEAPON_LIST[i] || WEAPONS.pan;
@@ -92,6 +131,23 @@ export function sniperDir(seq, yaw, pitch, scoped) {
   const sx = Math.cos(ang) * rad, sy = Math.sin(ang) * rad;
   return norm(v3(f.x + right.x * sx + up.x * sy, f.y + right.y * sx + up.y * sy, f.z + right.z * sx + up.z * sy));
 }
+
+// Bouncy ball direction: a little spray, deterministic per input seq.
+export function ballDir(seq, yaw, pitch) {
+  const r = rng(seq * 374761393 + 11);
+  const f = aimDir(yaw, pitch);
+  const ang = r() * Math.PI * 2, rad = WEAPONS.ball.spread * r();
+  const right = v3(Math.cos(yaw), 0, -Math.sin(yaw));
+  const up = v3(Math.sin(yaw) * Math.sin(pitch), Math.cos(pitch), Math.cos(yaw) * Math.sin(pitch));
+  const sx = Math.cos(ang) * rad, sy = Math.sin(ang) * rad;
+  return norm(v3(f.x + right.x * sx + up.x * sy, f.y + right.y * sx + up.y * sy, f.z + right.z * sx + up.z * sy));
+}
+
+// What the mystery crate can give you. 'trap' = it explodes in your face.
+export const CRATE_LOOT = [
+  ['chicken', 8], ['egg', 8], ['sniper', 4], ['plunger', 10], ['blower', 10], ['banana', 10],
+  ['magnet', 10], ['ball', 10], ['yeet', 8], ['sticky', 10], ['trap', 12],
+];
 
 // Chicken pellet directions for a given shot: deterministic per input seq.
 export function pelletDirs(seq, yaw, pitch, w = WEAPONS.chicken) {

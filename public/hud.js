@@ -46,6 +46,7 @@ export class Hud {
   showGameHud(on) {
     this.hpEl.classList.toggle('hidden', !on);
     this.weaponsEl.classList.toggle('hidden', !on);
+    $('minimap').classList.toggle('hidden', !on);
   }
 
   setHealth(hp) {
@@ -151,6 +152,26 @@ export class Hud {
     };
     box.addEventListener('keydown', key);
   }
+
+  // Sticky Note Pistol: a rude note slapped on your screen for a few seconds.
+  stickyNote(seed) {
+    const NOTES = ['KICK ME', 'loser :)', 'no hard feelings', 'ur aim lol', 'BONK', 'get good', 'smell ya later', 'L', 'nice try', 'reminder: you suck', 'call your mum', 'skill issue'];
+    const COLORS = ['#fff475', '#ffb3d9', '#a7f0ff', '#b6ff9e', '#ffcf8a'];
+    const el = document.createElement('div');
+    el.className = 'note';
+    el.textContent = NOTES[seed % NOTES.length];
+    el.style.background = COLORS[(seed >> 3) % COLORS.length];
+    el.style.left = `${8 + Math.random() * 72}%`;
+    el.style.top = `${10 + Math.random() * 60}%`;
+    el.style.transform = `rotate(${(Math.random() - 0.5) * 30}deg) scale(1.3)`;
+    const box = $('notes');
+    box.appendChild(el);
+    requestAnimationFrame(() => { el.style.transform = el.style.transform.replace('scale(1.3)', 'scale(1)'); });
+    while (box.children.length > 8) box.firstChild.remove();
+    setTimeout(() => { el.style.opacity = '0'; }, 6000);
+    setTimeout(() => el.remove(), 7000);
+  }
+  clearNotes() { $('notes').innerHTML = ''; }
 
   toast(text, ms = 1800) {
     this.toastEl.textContent = text;

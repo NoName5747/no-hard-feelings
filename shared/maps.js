@@ -57,8 +57,14 @@ function gym() {
       [-14, 1, -6, Math.PI / 2], [14, 1, 8, -Math.PI / 2], [0, 1, 9, Math.PI], [0, 1, -3, 0],
       [-12, 1, 9, Math.PI * 0.75], [12, 4, -5, -Math.PI / 2], [-6, 3, 4, 0], [10, 1, -9, -Math.PI * 0.25],
     ],
-    pedestals: [{ p: [12.5, 3.2, -5.5], w: 'sniper', respawn: 25 }],
-    medkits: [{ p: [-15, 0, 0] }, { p: [15.5, 0, -9] }, { p: [0, 0, 10.5] }, { p: [-6, 1.8, 4] }],
+    pedestals: [
+      { p: [12.5, 3.2, -5.5], w: 'sniper', respawn: 25 },
+      { p: [-6, 1.8, 4], w: 'yeet', respawn: 25 },
+      { p: [-12, 0, -4], w: 'banana', respawn: 20 },
+      { p: [14, 0, -10], w: 'blower', respawn: 20 },
+    ],
+    medkits: [{ p: [-15, 0, 0] }, { p: [0, 0, 10.5] }],
+    crates: [{ p: [6, 0, -9] }],
   };
 }
 
@@ -187,11 +193,115 @@ function backyard() {
     pedestals: [
       { p: [-8, 7.4, -2], w: 'sniper', respawn: 25 },
       { p: [-36.5, 7.0, -27.5], w: 'sniper', respawn: 25 },
+      { p: [-20, 0, 0], w: 'plunger', respawn: 20 },
+      { p: [42, 0, -18], w: 'blower', respawn: 20 },   // right next to the cliff. You're welcome
+      { p: [-32, 0, 15], w: 'magnet', respawn: 20 },
+      { p: [-2, 4.4, -4], w: 'ball', respawn: 25 },
+      { p: [13, 0, 26], w: 'banana', respawn: 20 },
+      { p: [24, 0, 6], w: 'yeet', respawn: 25 },
+      { p: [-44, 0, 16], w: 'sticky', respawn: 15 },
     ],
-    medkits: [
-      { p: [-2, 0, -3] }, { p: [0, 4.4, 3] }, { p: [38, 3.3, -26] }, { p: [-30, 0, 30] },
-      { p: [30, 0, -20] }, { p: [-44, 0, -10] }, { p: [24, 0, 30] }, { p: [-20, 0, -25] }, { p: [44, 0, 0] },
+    medkits: [{ p: [-2, 0, -3] }, { p: [38, 3.3, -26] }, { p: [-30, 0, 30] }, { p: [30, 0, -20] }],
+    crates: [{ p: [0, 0, 32] }, { p: [30, 0, -28] }],
+  };
+}
+
+// A huge two-floor discount store: shelf mazes, a warehouse, escalators up an atrium,
+// offices and a bed department upstairs (the beds are trampolines, obviously).
+function megastore() {
+  const boxes = [];
+  const W = 120, D = 90, H = 13;
+  const wall = '#8fa3b5', slab = '#b9b2a3';
+  boxes.push(B(0, -0.5, 0, W, 1, D, '#cfc8b8', { tag: 'floor' }));
+  boxes.push(B(0, H / 2, -D / 2 - 0.5, W + 2, H + 0.4, 1, wall));
+  boxes.push(B(0, H / 2, D / 2 + 0.5, W + 2, H + 0.4, 1, wall));
+  boxes.push(B(-W / 2 - 0.5, H / 2, 0, 1, H + 0.4, D, wall));
+  boxes.push(B(W / 2 + 0.5, H / 2, 0, 1, H + 0.4, D, wall));
+  boxes.push(B(0, H + 0.3, 0, W + 2, 0.6, D + 2, '#6b7480', { tag: 'ceiling' }));
+  // floor tiles (visual) so you can tell where you are
+  boxes.push(B(0, 0.01, 0, 40, 0.02, 30, '#e8e1d0', { solid: false }));
+  // ---- upper floor (top y 6.4) with an atrium hole in the middle: x -20..20, z -15..15 ----
+  boxes.push(B(0, 6.2, -30, W, 0.4, 30, slab, { tag: 'slab' }));
+  boxes.push(B(0, 6.2, 30, W, 0.4, 30, slab, { tag: 'slab' }));
+  boxes.push(B(-40, 6.2, 0, 40, 0.4, 30, slab, { tag: 'slab' }));
+  boxes.push(B(40, 6.2, 0, 40, 0.4, 30, slab, { tag: 'slab' }));
+  // escalators: west one rises to the north edge, east one to the south edge
+  const esc = Math.atan2(6.4, 14);
+  boxes.push(B(-17, 2.98, -8, 4, 0.4, 15.6, '#4d4d55', { r: [esc, 0, 0] }));
+  boxes.push(B(17, 2.98, 8, 4, 0.4, 15.6, '#4d4d55', { r: [-esc, 0, 0] }));
+  // glass railings around the atrium (gaps where the escalators arrive)
+  const glass = (x, z, w, d) => boxes.push(B(x, 6.95, z, w, 1.1, d, '#bfe6ff', { tag: 'net' }));
+  glass(-19.5, -15.1, 1, 0.2); glass(2.5, -15.1, 35, 0.2);
+  glass(-2.5, 15.1, 35, 0.2); glass(19.5, 15.1, 1, 0.2);
+  glass(-20.1, 0, 0.2, 30); glass(20.1, 0, 0.2, 30);
+  // support columns, both floors
+  for (const x of [-45, -30, 30, 45]) for (const z of [-30, 30]) {
+    boxes.push(B(x, 3, z, 1.2, 6, 1.2, '#9aa0a8', { shape: 'cyl' }));
+    boxes.push(B(x, 9.7, z, 1.2, 6.6, 1.2, '#9aa0a8', { shape: 'cyl' }));
+  }
+  // atrium: fountain + a launch pad to the upper floor
+  boxes.push(B(0, 0.4, 0, 6, 0.8, 6, '#9fd3e6', { shape: 'cyl' }));
+  boxes.push(B(0, 1.5, 0, 0.8, 3, 0.8, '#d0d8e0', { shape: 'cyl' }));
+  boxes.push(B(0, 0.15, -11.5, 2.4, 0.3, 2.4, '#ff3bf0', { tag: 'bounce', v: 20 }));
+  boxes.push(B(-8, 0.25, 8, 3, 0.5, 1, '#a0703a'));   // benches
+  boxes.push(B(8, 0.25, -8, 3, 0.5, 1, '#a0703a'));
+  // ---- ground floor west: shelf maze ----
+  const shelfC = ['#e05a5a', '#5a8ae0', '#e0c35a', '#5ae08a', '#c35ae0'];
+  let ci = 0;
+  for (const x of [-54, -48, -42, -36, -28]) for (const z of [-33, -17, 17, 33]) {
+    boxes.push(B(x, 1.6, z, 1.4, 3.2, 12, shelfC[ci++ % shelfC.length]));
+  }
+  // ---- ground floor east: warehouse stacks (step crates let you climb some) ----
+  for (const x of [30, 40, 50]) for (const z of [-35, -22, 22, 35]) {
+    boxes.push(B(x, 1.25, z, 3, 2.5, 3, '#c9a26b'));
+  }
+  for (const [x, z] of [[27.9, -22], [40, -24.1], [52.1, 22], [40, 37.1]]) boxes.push(B(x, 0.6, z, 1.2, 1.2, 1.2, '#c9772e'));
+  // ---- ground floor north: TV wall. South: checkouts ----
+  for (const x of [-12, 0, 12]) {
+    boxes.push(B(x, 1.5, -42.5, 7, 3, 1, '#333338'));
+    boxes.push(B(x, 1.9, -41.95, 6, 2, 0.1, '#3bf7ff', { solid: false }));
+  }
+  for (let x = -15; x <= 15; x += 6) boxes.push(B(x, 0.5, 38, 3.5, 1, 1.2, '#888890'));
+  // ---- upper floor north: offices ----
+  const ow = (x, z, w, d) => boxes.push(B(x, 8.4, z, w, 4, d, '#e6e0d0'));
+  ow(-55, -30, 10, 0.3); ow(-40.5, -30, 11, 0.3); ow(-26.5, -30, 9, 0.3);   // door gaps at x -50..-46 and -35..-31
+  ow(-45, -40, 0.3, 10); ow(-35, -40, 0.3, 10);                            // office dividers (open at z -35..-30)
+  for (const x of [-52, -40, -30]) boxes.push(B(x, 6.8, -40, 2.4, 0.8, 1.2, '#7a4a22'));   // desks
+  // upper floor east: the bed department. Beds bounce.
+  for (const x of [30, 38, 46]) for (const z of [-5, 5]) boxes.push(B(x, 6.8, z, 2.2, 0.8, 3, '#f7a1c4', { tag: 'bounce', v: 14 }));
+  // upper floor south: food court tables
+  for (const x of [-20, -10, 10, 20]) for (const z of [25, 35]) boxes.push(B(x, 6.8, z, 1.4, 0.8, 1.4, '#ffffff'));
+  // upper floor west: sports department walls (cover for the sniper nest at the far end)
+  boxes.push(B(-35, 7.4, -6, 8, 2, 0.4, '#3a6fe0'));
+  boxes.push(B(-35, 7.4, 6, 8, 2, 0.4, '#3a6fe0'));
+  boxes.push(B(-52, 7.0, 0, 0.4, 1.2, 6, '#3a6fe0'));
+
+  return {
+    id: 'megastore',
+    name: 'Bargain Megastore',
+    sky: '#d8d4cc',
+    fog: ['#d8d4cc', 60, 150],
+    groundLight: '#b4aea4',
+    viewDist: 200,
+    killY: -25,
+    boxes,
+    spawns: [
+      [-40, 0, 0, Math.PI / 2], [40, 0, 0, -Math.PI / 2], [0, 0, 25, Math.PI], [0, 0, -25, 0],
+      [-51, 0, -25, Math.PI / 2], [50, 0, 28, -Math.PI / 2], [-25, 0, 40, Math.PI],
+      [-55, 6.4, -40, Math.PI / 2], [40, 6.4, -30, -Math.PI / 2], [-40, 6.4, 30, Math.PI / 2], [40, 6.4, 35, Math.PI], [0, 6.4, -35, 0],
+    ].map(([x, y, z]) => [x, y, z, Math.atan2(x, z)]), // everyone starts looking at the atrium
+    pedestals: [
+      { p: [-56, 6.4, 0], w: 'sniper', respawn: 25 },
+      { p: [0, 6.4, -25], w: 'plunger', respawn: 20 },
+      { p: [-30, 0, 0], w: 'blower', respawn: 20 },
+      { p: [30, 0, 0], w: 'magnet', respawn: 20 },
+      { p: [40, 6.4, -10], w: 'ball', respawn: 25 },
+      { p: [0, 0, -35], w: 'banana', respawn: 20 },
+      { p: [0, 6.4, 35], w: 'yeet', respawn: 25 },
+      { p: [-45, 0, -8], w: 'sticky', respawn: 15 },
     ],
+    medkits: [{ p: [-50, 0, 5] }, { p: [50, 0, -5] }, { p: [-30, 6.4, -38] }, { p: [30, 6.4, 30] }],
+    crates: [{ p: [-10, 0, -25] }, { p: [25, 6.4, 25] }],
   };
 }
 
@@ -204,10 +314,11 @@ function finish(m) {
   }));
   m.pedestals = m.pedestals || [];
   m.medkits = m.medkits || [];
+  m.crates = m.crates || [];
   return m;
 }
 
-export const MAPS = { gym: finish(gym()), backyard: finish(backyard()) };
+export const MAPS = { gym: finish(gym()), backyard: finish(backyard()), megastore: finish(megastore()) };
 export const DEFAULT_MAP = 'gym';
 
 export function eulerToQuat([x, y, z]) {

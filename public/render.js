@@ -19,7 +19,7 @@ export class Renderer {
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
-    const hemi = new THREE.HemisphereLight(0xffffff, 0x664422, 1.6);
+    const hemi = this.hemi = new THREE.HemisphereLight(0xffffff, 0x664422, 1.6);
     this.scene.add(hemi);
     const sun = new THREE.DirectionalLight(0xffffff, 2.2);
     sun.position.set(12, 25, 8);
@@ -74,6 +74,7 @@ export class Renderer {
     this.mapGroup.clear();
     this.scene.background = new THREE.Color(map.sky);
     this.scene.fog = map.fog ? new THREE.Fog(map.fog[0], map.fog[1], map.fog[2]) : null;
+    this.hemi.groundColor.set(map.groundLight || 0x664422); // indoor maps: no brown ceilings
     this.camera.far = map.viewDist || 300;
     this.camera.updateProjectionMatrix();
     const groups = new Map(); // key -> {mat, cast, geos[]}
@@ -81,7 +82,7 @@ export class Renderer {
     for (const b of map.boxes) {
       if (b.hidden) continue;
       const kind = b.tag === 'net' ? 'net' : b.tag === 'water' ? 'water' : '';
-      const cast = b.tag !== 'floor' && b.solid !== false && !kind;
+      const cast = b.tag !== 'floor' && b.tag !== 'ceiling' && b.tag !== 'slab' && b.solid !== false && !kind;
       const key = b.c + ':' + kind + ':' + cast;
       let g = groups.get(key);
       if (!g) {
@@ -168,18 +169,37 @@ export class Renderer {
   }
 
   // ---------- projectiles ----------
-  setProjectile(id, wIdx, x, y, z, vx, vy, vz) {
+  setProjectile(id, wIdx, x, y, z, vx = 0, vy = 0, vz = 0) {
     let m = this.projectiles.get(id);
     if (!m) {
-      m = new THREE.Mesh(eggGeo, eggMat);
-      m.castShadow = true;
+      m = makeProjectileMesh(wIdx, id);
       this.scene.add(m);
       this.projectiles.set(id, m);
     }
     m.position.set(x, y, z);
-    // eggs tumble because of course they do
-    m.rotation.x += 0.25; m.rotation.z += 0.13;
+    if (m.userData.kind === 'plunger') {
+      // fly cup-first
+      _d.set(vx, vy, vz);
+      if (_d.lengthSq() > 0.01) m.quaternion.setFromUnitVectors(_fwd, _d.normalize());
+    } else { m.rotation.x += 0.25; m.rotation.z += 0.13; }   // everything else tumbles
     m.userData.seen = true;
+  }
+
+  // Banana peels on the floor: [[id, x, y, z], ...]
+  setPeels(list) {
+    if (!this.peels) this.peels = new Map();
+    const keep = new Set();
+    for (const [id, x, y, z] of list) {
+      keep.add(id);
+      if (this.peels.has(id)) continue;
+      const m = new THREE.Mesh(peelGeo, peelMat);
+      m.position.set(x, y + 0.04, z);
+      m.rotation.y = (id * 2.4) % (Math.PI * 2);
+      m.castShadow = true;
+      this.scene.add(m);
+      this.peels.set(id, m);
+    }
+    for (const [id, m] of this.peels) if (!keep.has(id)) { this.scene.remove(m); this.peels.delete(id); }
   }
   sweepProjectiles() {
     for (const [id, m] of this.projectiles) {
@@ -250,6 +270,43 @@ function mergeGeometries(geos) {
   out.computeBoundingSphere();
   return out;
 }
+// banana peel lying on the floor: a yellow star of 4 floppy petals
+const peelGeo = (() => {
+  const g = new THREE.CylinderGeometry(0.28, 0.32, 0.06, 8);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i), a = Math.atan2(z, x);
+    const k = 0.55 + 0.45 * Math.abs(Math.cos(2 * a));
+    p.setX(i, x * k); p.setZ(i, z * k);
+  }
+  g.computeVertexNormals();
+  return g;
+})();
+const peelMat = new THREE.MeshLambertMaterial({ color: 0xffd21f });
+const _fwd = new THREE.Vector3(0, 0, -1);
+const ballColors = [0xff3b3b, 0xffe03b, 0x3b8bff, 0x3bff6f, 0xff3bf0, 0x3bf7ff];
+const ballGeo = new THREE.SphereGeometry(0.15, 12, 10);
+const ballMats = ballColors.map((c) => new THREE.MeshLambertMaterial({ color: c }));
+function makeProjectileMesh(wIdx, id) {
+  let m;
+  if (wIdx === 4) {        // plunger
+    m = new THREE.Group();
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.5, 6), mats.wood);
+    stick.rotation.x = Math.PI / 2; stick.position.z = 0.15;
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.08, 0.14, 12), M(0xd4202a));
+    cup.rotation.x = -Math.PI / 2; cup.position.z = -0.12;
+    m.add(stick, cup);
+    m.userData.kind = 'plunger';
+  } else if (wIdx === 6) { // banana grenade
+    m = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.06, 8, 14, Math.PI * 0.9), mats.yellow);
+  } else if (wIdx === 8) { // bouncy ball
+    m = new THREE.Mesh(ballGeo, ballMats[id % ballMats.length]);
+  } else {
+    m = new THREE.Mesh(eggGeo, eggMat);
+  }
+  m.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  return m;
+}
 const eggGeo = new THREE.SphereGeometry(0.22, 14, 10).scale(1, 1.3, 1);
 const eggMat = M(0xfffbe8);
 
@@ -313,9 +370,109 @@ export function makeWeaponModel(id) {
     tip.rotation.x = Math.PI / 2;
     g.add(barrel, body, stock, grip, scope, lens, pupil, tip);
     g.userData.muzzle = new THREE.Vector3(0, 0, -1.05);
+  } else if (id === 'plunger') {
+    const tube = mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.6, 10), mats.lime, 0, 0, -0.05);
+    tube.rotation.x = Math.PI / 2;
+    const stick = mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.4, 6), mats.wood, 0, 0, -0.45);
+    stick.rotation.x = Math.PI / 2;
+    const cup = mesh(new THREE.CylinderGeometry(0.13, 0.07, 0.12, 12, 1, true), M(0xd4202a, { side: THREE.DoubleSide }), 0, 0, -0.68);
+    cup.rotation.x = -Math.PI / 2;
+    const grip = mesh(new THREE.BoxGeometry(0.07, 0.16, 0.08), mats.grey, 0, -0.12, 0.1);
+    g.add(tube, stick, cup, grip);
+    g.userData.muzzle = new THREE.Vector3(0, 0, -0.7);
+  } else if (id === 'blower') {
+    const body = mesh(new THREE.BoxGeometry(0.22, 0.24, 0.34), mats.orange, 0, 0, 0.08);
+    const tube = mesh(new THREE.CylinderGeometry(0.05, 0.08, 0.75, 12), mats.grey, 0, -0.02, -0.45);
+    tube.rotation.x = Math.PI / 2;
+    const handle = mesh(new THREE.TorusGeometry(0.08, 0.02, 6, 12, Math.PI), mats.black, 0, 0.14, 0.08);
+    handle.rotation.y = Math.PI / 2;
+    g.add(body, tube, handle);
+    g.userData.muzzle = new THREE.Vector3(0, 0, -0.85);
+  } else if (id === 'banana') {
+    const b = mesh(new THREE.TorusGeometry(0.16, 0.05, 8, 14, Math.PI * 0.9), mats.yellow, 0, 0, -0.2);
+    b.rotation.set(0, Math.PI / 2, 0.3);
+    const tip = mesh(new THREE.SphereGeometry(0.03, 6, 6), mats.black, 0, 0.16, -0.2);
+    const pin = mesh(new THREE.TorusGeometry(0.035, 0.008, 4, 10), mats.rim, 0.05, 0.14, -0.2);
+    g.add(b, tip, pin);
+    g.userData.muzzle = new THREE.Vector3(0, 0, -0.3);
+  } else if (id === 'magnet') {
+    const u = mesh(new THREE.TorusGeometry(0.14, 0.05, 8, 16, Math.PI), M(0xe02a2a), 0, 0, -0.35);
+    u.rotation.set(Math.PI / 2, 0, 0);
+    const t1 = mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), mats.rim, -0.14, 0, -0.42);
+    const t2 = mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), mats.rim, 0.14, 0, -0.42);
+    const body = mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.35, 10), mats.grey, 0, 0, -0.05);
+    body.rotation.x = Math.PI / 2;
+    const grip = mesh(new THREE.BoxGeometry(0.07, 0.16, 0.08), mats.black, 0, -0.12, 0.08);
+    g.add(u, t1, t2, body, grip);
+    g.userData.muzzle = new THREE.Vector3(0, 0, -0.5);
+  } else if (id === 'ball') {
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      const br = mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.6, 6), mats.steel, Math.cos(a) * 0.05, Math.sin(a) * 0.05, -0.3);
+      br.rotation.x = Math.PI / 2;
+      g.add(br);
+    }
+    const hopper = mesh(new THREE.SphereGeometry(0.15, 12, 10), M(0x3bf7ff, { transparent: true, opacity: 0.6 }), 0, 0.17, 0.05);
+    for (const [c, x, y] of [[0xff3b3b, -0.05, 0.15], [0xffe03b, 0.05, 0.13], [0x3b8bff, 0, 0.2]]) g.add(mesh(new THREE.SphereGeometry(0.045, 8, 6), M(c), x, y, 0.05));
+    const body = mesh(new THREE.BoxGeometry(0.14, 0.12, 0.3), mats.pink, 0, 0, 0.02);
+    const grip = mesh(new THREE.BoxGeometry(0.07, 0.16, 0.08), mats.black, 0, -0.13, 0.1);
+    g.add(hopper, body, grip);
+    g.userData.muzzle = new THREE.Vector3(0, 0, -0.62);
+  } else if (id === 'yeet') {
+    const barrel = mesh(new THREE.CylinderGeometry(0.2, 0.12, 0.7, 14, 1, true), M(0x8a3bff, { side: THREE.DoubleSide }), 0, 0, -0.25);
+    barrel.rotation.x = -Math.PI / 2;
+    const ring = mesh(new THREE.TorusGeometry(0.2, 0.03, 6, 16), mats.yellow, 0, 0, -0.6);
+    const back = mesh(new THREE.SphereGeometry(0.14, 12, 10), M(0x8a3bff), 0, 0, 0.12);
+    const grip = mesh(new THREE.BoxGeometry(0.07, 0.18, 0.08), mats.black, 0, -0.16, 0.1);
+    g.add(barrel, ring, back, grip);
+    g.userData.muzzle = new THREE.Vector3(0, 0, -0.6);
+  } else if (id === 'sticky') {
+    const body = mesh(new THREE.BoxGeometry(0.08, 0.1, 0.28), mats.pink, 0, 0, -0.08);
+    const grip = mesh(new THREE.BoxGeometry(0.07, 0.17, 0.08), mats.pink, 0, -0.12, 0.05);
+    grip.rotation.x = 0.25;
+    const pad = mesh(new THREE.BoxGeometry(0.12, 0.02, 0.12), mats.yellow, 0, 0.07, -0.05);
+    g.add(body, grip, pad);
+    g.userData.muzzle = new THREE.Vector3(0, 0, -0.25);
   }
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   return g;
+}
+
+// Mystery crates: a purple box with question marks on it, wobbling suspiciously.
+const crateTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#8a3bff'; g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = '#ffe03b'; g.lineWidth = 10; g.strokeRect(5, 5, 118, 118);
+  g.font = 'bold 92px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = 8; g.strokeStyle = '#000'; g.strokeText('?', 64, 70);
+  g.fillStyle = '#ffe03b'; g.fillText('?', 64, 70);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+const crateGeo = new THREE.BoxGeometry(0.9, 0.9, 0.9);
+const crateMat = new THREE.MeshLambertMaterial({ map: crateTex });
+export class Crates {
+  constructor(scene) { this.scene = scene; this.items = []; this.t = 0; }
+  build(list) {
+    for (const it of this.items) this.scene.remove(it);
+    this.items = list.map((c) => {
+      const m = new THREE.Mesh(crateGeo, crateMat);
+      m.castShadow = true;
+      m.position.set(c.p[0], c.p[1] + 0.6, c.p[2]);
+      m.userData.baseY = c.p[1] + 0.6;
+      this.scene.add(m);
+      return m;
+    });
+  }
+  setState(arr) { this.items.forEach((m, i) => { m.visible = !!arr[i]; }); }
+  update(dt) {
+    this.t += dt;
+    for (const m of this.items) {
+      m.rotation.y = this.t * 0.8;
+      m.rotation.z = Math.sin(this.t * 7) * 0.06;     // it's... shaking?
+      m.position.y = m.userData.baseY + Math.abs(Math.sin(this.t * 2)) * 0.15;
+    }
+  }
 }
 
 // Medkits: a white first-aid box with a red cross, bobbing on the spot.
@@ -391,7 +548,7 @@ class ViewModel {
     this.holder = new THREE.Group();
     this.root.add(this.holder);
     this.models = {};
-    for (const id of ['chicken', 'egg', 'sniper']) {
+    for (const id of ['chicken', 'egg', 'sniper', 'plunger', 'blower', 'banana', 'magnet', 'ball', 'yeet', 'sticky']) {
       const m = makeWeaponModel(id);
       m.visible = false;
       this.holder.add(m);
@@ -410,7 +567,7 @@ class ViewModel {
     for (const [k, m] of Object.entries(this.models)) m.visible = k === id;
   }
   fire(id) {
-    this.kick = id === 'chicken' ? 1 : id === 'sniper' ? 1.3 : 0.7;
+    this.kick = { chicken: 1, sniper: 1.3, yeet: 1.6, blower: 0.15, magnet: 0.1, ball: 0.25, sticky: 0.4 }[id] ?? 0.7;
     if (id === 'egg') this.eggReload = 0;
   }
   melee() { this.swing = 0; }
@@ -548,6 +705,7 @@ class Avatar {
   }
   swing() { this.swingT = 0; }
   kick() { this.kickT = 1; }
+  spin() { this.spinT = 1; }   // slipped on a banana: twirl
 
   // Scoped snipers show a red laser + a lens glint, so everyone knows who to fear.
   setLaser(on, from, dir, length) {
@@ -584,7 +742,8 @@ class Avatar {
   /** pos: {x,y,z}, vel: {x,y,z}, yaw, pitch, flags, dt */
   update(pos, vel, yaw, pitch, flags, dt) {
     this.root.position.set(pos.x, pos.y, pos.z);
-    this.body.rotation.set(0, yaw, 0);
+    this.spinT = Math.max(0, (this.spinT || 0) - dt * 1.4);
+    this.body.rotation.set(0, yaw + (1 - this.spinT) * Math.PI * 4 * (this.spinT > 0 ? 1 : 0), 0);
     this.face.rotation.x = pitch * 0.35;
 
     const dead = (flags & PF.DEAD) !== 0;

@@ -1,12 +1,13 @@
 // Server-side weapon resolution: lag-compensated hitscan + melee, and
 // simulated projectiles (eggs). All damage goes through game.damage().
-import { DT, PLAYER } from '../shared/constants.js';
+import { DT, PLAYER, GROUP_PLAYER, GROUP_WORLD, groups } from '../shared/constants.js';
 import { EV, PF, r4 } from '../shared/protocol.js';
-import { WEAPONS, pelletDirs, sniperDir } from '../shared/weapons-config.js';
+import { WEAPONS, pelletDirs, sniperDir, ballDir } from '../shared/weapons-config.js';
 import { aimDir, rayCapsule, distPointSegment, sub, norm, dot, len, v3 } from '../shared/hitmath.js';
 import { eyeHeight } from '../shared/movement.js';
 import { worldRayDist } from '../shared/sim.js';
 
+const WORLD_RAY = groups(GROUP_PLAYER, GROUP_WORLD);   // rays that only see map geometry
 const MAX_REWIND_MS = 400;  // generous for LAN, but victims shouldn't die around corners from 2 s ago
 const P = (v) => [r4(v.x), r4(v.y), r4(v.z)];
 
@@ -51,11 +52,126 @@ export class WeaponSystem {
     else if (res.fire === 'chicken') this.chicken(p, inp);
     else if (res.fire === 'egg') this.launchEgg(p, inp);
     else if (res.fire === 'sniper') this.sniper(p, inp);
+    else if (res.fire === 'sticky') this.sticky(p, inp);
+    else if (res.fire === 'blower' || res.fire === 'magnet' || res.fire === 'yeet') this.cone(p, inp, WEAPONS[res.fire]);
+    else if (res.fire === 'plunger' || res.fire === 'banana' || res.fire === 'ball') this.launch(p, inp, res.fire);
+  }
+
+  // Sticky Note Pistol: weak single shot; the victim's screen gets a note slapped on it.
+  sticky(p, inp) {
+    const w = WEAPONS.sticky;
+    const o = this.eye(p.st);
+    const d = aimDir(inp.yaw, inp.pitch);
+    let best = Math.min(w.range, worldRayDist(this.g.R, this.g.world, o, d, w.range));
+    let victim = null;
+    for (const t of this.targets(p, inp)) {
+      const hitT = rayCapsule(o, d, t.seg[0], t.seg[1], PLAYER.radius + 0.05);
+      if (hitT >= 0 && hitT < best) { best = hitT; victim = t; }
+    }
+    const end = v3(o.x + d.x * best, o.y + d.y * best, o.z + d.z * best);
+    this.g.event({ k: EV.SHOT, id: p.id, w: 'sticky', o: P(o), e: [P(end)] });
+    if (victim) this.g.damage(victim.p, p, w.damage, 'sticky', { point: end, note: Math.floor(Math.random() * 1000) });
+  }
+
+  // Cone weapons: leaf blower (push), magnet (pull), yeet cannon (one huge push).
+  cone(p, inp, w) {
+    const o = this.eye(p.st);
+    const f = aimDir(inp.yaw, inp.pitch);
+    const cosCone = Math.cos((w.coneDeg * Math.PI) / 180);
+    this.g.event({ k: EV.SHOT, id: p.id, w: w.id, o: P(o) });
+    for (const t of this.targets(p, inp)) {
+      const c = v3(t.pos.x, Math.max(t.seg[0].y, Math.min(t.seg[1].y, o.y)), t.pos.z);
+      const toT = sub(c, o);
+      const dist = len(toT);
+      if (dist > w.range + PLAYER.radius) continue;
+      const dirT = norm(toT);
+      if (dist > 0.6 && dot(dirT, f) < cosCone) continue;
+      if (worldRayDist(this.g.R, this.g.world, o, dirT, Math.max(0.01, dist)) < dist - 0.3) continue;
+      const flat = norm(v3(dirT.x, 0, dirT.z));
+      if (w.id === 'yeet') {
+        const k = w.knockback * (1 - 0.4 * dist / w.range);
+        this.g.damage(t.p, p, w.damage, 'yeet', { point: c, knock: v3(flat.x * k, w.lift, flat.z * k) });
+      } else {
+        // gentle, continuous: stronger up close. Magnet's push is negative = pull
+        const fall = 1 - 0.5 * dist / w.range;
+        let k = w.push * fall;
+        if (k < 0 && dist < 1.6) k *= 0.2;   // don't fling them through you
+        this.g.shove(t.p, p, w.id, v3(flat.x * k, w.lift, flat.z * k));
+      }
+    }
+  }
+
+  // Projectile launchers: plunger, banana grenade, bouncy balls.
+  launch(p, inp, id) {
+    const w = WEAPONS[id];
+    const f = id === 'ball' ? ballDir(inp.seq, inp.yaw, inp.pitch) : aimDir(inp.yaw, inp.pitch);
+    const o = this.eye(p.st);
+    const s = Math.max(0, Math.min(0.6, worldRayDist(this.g.R, this.g.world, o, f, 0.6) - 0.25));
+    if (id === 'ball') {
+      // cap per player so a minigun can't flood the snapshot
+      const mine = this.projectiles.filter((q) => q.owner === p.id && q.w === 'ball');
+      if (mine.length >= 24) this.projectiles.splice(this.projectiles.indexOf(mine[0]), 1);
+    }
+    const up = id === 'banana' ? 4 : id === 'plunger' ? 1 : 0.5;
+    this.projectiles.push({
+      id: this.nextProjId++, w: id, owner: p.id, age: 0, bounces: 0,
+      x: o.x + f.x * s, y: o.y + f.y * s - 0.1, z: o.z + f.z * s,
+      vx: f.x * w.speed + p.st.vx * 0.3, vy: f.y * w.speed + up, vz: f.z * w.speed + p.st.vz * 0.3,
+    });
+    this.g.event({ k: EV.SHOT, id: p.id, w: id, o: P(o) });
+  }
+
+  // A projectile touched the world (n = surface normal) or a player (victim).
+  impact(pr, c, n, victim) {
+    const w = WEAPONS[pr.w];
+    const owner = this.g.players.get(pr.owner) || null;
+    if (pr.w === 'egg') { this.explode(pr, c); return true; }
+    if (pr.w === 'plunger') {
+      if (victim) {
+        // yank them to you
+        const tgt = owner ? owner.st : victim.st;
+        const d = norm(v3(tgt.x - victim.st.x, 0, tgt.z - victim.st.z));
+        this.g.damage(victim, owner, w.damage, 'plunger', { point: c, knock: v3(d.x * w.pull, 5, d.z * w.pull) });
+        this.g.event({ k: EV.PLUNGE, id: pr.owner, p: P(c), v: victim.id });
+      } else {
+        // reel yourself to the wall
+        if (owner && !owner.dead) {
+          const o = this.eye(owner.st);
+          const toC = sub(c, o), dl = len(toC), d = norm(toC);
+          const sp = Math.min(w.reel, 6 + dl * 1.1);
+          owner.st.vx = d.x * sp; owner.st.vz = d.z * sp; owner.st.vy = Math.max(d.y * sp + 4, 4);
+          owner.st.flags &= ~PF.GROUNDED;
+        }
+        this.g.event({ k: EV.PLUNGE, id: pr.owner, p: P(c) });
+      }
+      return true;
+    }
+    if (pr.w === 'banana') {
+      if (victim) this.g.damage(victim, owner, w.damage, 'banana', { point: c, knock: v3(pr.vx * 0.15, 2, pr.vz * 0.15) });
+      // drop the peel on whatever floor is below
+      const from = v3(c.x - (n ? 0 : 0), c.y + 0.3, c.z);
+      const down = worldRayDist(this.g.R, this.g.world, from, v3(0, -1, 0), 30);
+      if (down < 30) this.g.addPeel(from.x, from.y - down, from.z, pr.owner);
+      return true;
+    }
+    if (pr.w === 'ball') {
+      if (victim) {
+        const d = norm(v3(pr.vx, 0, pr.vz));
+        this.g.damage(victim, owner, w.damage, 'ball', { point: c, knock: v3(d.x * w.knockback, w.lift, d.z * w.knockback) });
+        return true;
+      }
+      if (++pr.bounces > w.bounces || !n) return true;
+      // bounce: reflect off the surface, lose some energy
+      const vn = pr.vx * n.x + pr.vy * n.y + pr.vz * n.z;
+      pr.vx = (pr.vx - 2 * vn * n.x) * 0.75; pr.vy = (pr.vy - 2 * vn * n.y) * 0.75; pr.vz = (pr.vz - 2 * vn * n.z) * 0.75;
+      pr.x = c.x + n.x * (w.radius + 0.02); pr.y = c.y + n.y * (w.radius + 0.02); pr.z = c.z + n.z * (w.radius + 0.02);
+      return false;   // keeps flying
+    }
+    return true;
   }
 
   // Other living players, rewound to what the shooter saw.
   targets(p, inp) {
-    if (this.g.missIds.has(p.id)) return [];   // jinxed by the host: you hit nothing, ever
     const vt = this.viewTime(inp);
     const out = [];
     for (const o of this.g.players.values()) {
@@ -170,6 +286,7 @@ export class WeaponSystem {
 
   stepProjectiles() {
     const keep = [];
+    const R = this.g.R;
     for (const pr of this.projectiles) {
       const w = WEAPONS[pr.w];
       pr.age += DT;
@@ -177,26 +294,32 @@ export class WeaponSystem {
       const step = v3(pr.vx * DT, pr.vy * DT, pr.vz * DT);
       const stepLen = len(step);
       const dir = norm(step);
-      const from = v3(pr.x, pr.y, pr.z);
-      let hitD = worldRayDist(this.g.R, this.g.world, from, dir, stepLen + w.radius);
-      let boom = null;
-      if (hitD <= stepLen + w.radius) {
-        const d = Math.max(0, hitD - w.radius);
-        boom = v3(pr.x + dir.x * d, pr.y + dir.y * d, pr.z + dir.z * d);
-      }
-      pr.x += step.x; pr.y += step.y; pr.z += step.z;
-      if (!boom) {
-        // direct hit on a player (owner is immune for the first moment)
+      let done = false;
+      // world first (with the surface normal, for bouncing)
+      const hit = stepLen > 0 ? this.g.world.castRayAndGetNormal(new R.Ray(v3(pr.x, pr.y, pr.z), dir), stepLen + w.radius, true, undefined, WORLD_RAY) : null;
+      if (hit) {
+        const d = Math.max(0, hit.timeOfImpact - w.radius);
+        const c = v3(pr.x + dir.x * d, pr.y + dir.y * d, pr.z + dir.z * d);
+        pr.x = c.x; pr.y = c.y; pr.z = c.z;
+        done = this.impact(pr, c, hit.normal, null);
+      } else {
+        pr.x += step.x; pr.y += step.y; pr.z += step.z;
+        // direct hit on a player (owner is immune for the first moment; everything flies through corpses)
         for (const o of this.g.players.values()) {
-          if (o.dead || (o.id === pr.owner && pr.age < 0.25)) continue; // eggs fly through corpses
-          if (o.id !== pr.owner && this.g.missIds.has(pr.owner)) continue;
+          if (o.dead || (o.id === pr.owner && pr.age < 0.25)) continue;
           const [a, b] = bodySegment(o.st, o.st.flags);
-          if (distPointSegment(v3(pr.x, pr.y, pr.z), a, b) < PLAYER.radius + w.radius) { boom = v3(pr.x, pr.y, pr.z); break; }
+          if (distPointSegment(v3(pr.x, pr.y, pr.z), a, b) < PLAYER.radius + w.radius) {
+            done = this.impact(pr, v3(pr.x, pr.y, pr.z), null, o);
+            break;
+          }
         }
       }
-      if (!boom && (pr.age > w.life || pr.y < this.g.killY)) boom = pr.y < this.g.killY ? null : v3(pr.x, pr.y, pr.z);
-      if (boom) this.explode(pr, boom);
-      else if (pr.age <= w.life && pr.y >= this.g.killY) keep.push(pr);
+      if (!done && pr.age > w.life) {
+        if (pr.w === 'egg' && pr.y > this.g.killY) this.explode(pr, v3(pr.x, pr.y, pr.z));
+        done = true;
+      }
+      if (!done && pr.y < this.g.killY) done = true;
+      if (!done) keep.push(pr);
     }
     this.projectiles = keep;
   }

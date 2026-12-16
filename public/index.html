@@ -44,24 +44,20 @@
   #scope .dot { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #ff2a2a; }
   #hud.scoped #scope { display: block; }
   #hud.scoped #crosshair { display: none; }
+  #notes { position: absolute; inset: 0; overflow: hidden; }
+  #notes .note { position: absolute; width: 150px; height: 130px; padding: 14px; box-sizing: border-box; color: #222;
+    font: bold 24px "Comic Sans MS", "Chalkboard SE", sans-serif; box-shadow: 4px 6px 0 rgba(0,0,0,.35); transition: transform .15s, opacity 1s; }
+  #minimap { position: absolute; left: 16px; top: 16px; border-radius: 50%; border: 3px solid #222; box-shadow: 0 0 0 2px rgba(255,255,255,.6); }
+  #hud.dead #minimap { opacity: .4; }
   #prompt { position: absolute; left: 50%; top: 62%; transform: translateX(-50%); font-size: 22px; font-weight: bold; color: #fff; text-shadow: 2px 2px 0 #000; display: none; }
   #prompt b { background: #ffe03b; color: #222; padding: 0 8px; border-radius: 6px; border: 2px solid #222; }
-  #cheats { position: fixed; right: 16px; top: 16px; z-index: 50; background: rgba(15,15,20,.94); color: #ddd; font: 14px/1.4 system-ui, sans-serif;
-    border: 1px solid #444; border-radius: 10px; padding: 12px 14px; width: 270px; max-height: 90vh; overflow: auto; }
-  #cheats h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: 1px; color: #888; font-weight: normal; }
-  #cheats .row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 5px 0; }
-  #cheats .sec { margin-top: 10px; border-top: 1px solid #333; padding-top: 8px; color: #999; font-size: 12px; }
-  #cheats button { font: inherit; font-size: 13px; background: #2a2a33; color: #eee; border: 1px solid #555; border-radius: 6px; padding: 3px 8px; cursor: pointer; }
-  #cheats button:hover { background: #3a3a46; }
-  #cheats button.on { background: #2e7d32; border-color: #4caf50; }
-  #cheats .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100px; }
   /* HUD */
   #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
   #crosshair { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; }
   #crosshair::before, #crosshair::after { content: ''; position: absolute; background: #fff; box-shadow: 0 0 0 1.5px #000; }
   #crosshair::before { left: 10px; top: 2px; width: 2px; height: 18px; }
   #crosshair::after { top: 10px; left: 2px; height: 2px; width: 18px; }
-  #debug { position: absolute; left: 8px; top: 8px; font: 12px/1.35 ui-monospace, Consolas, monospace; background: rgba(0,0,0,.5); padding: 6px 8px; border-radius: 6px; white-space: pre; }
+  #debug { position: absolute; left: 8px; top: 210px; font: 12px/1.35 ui-monospace, Consolas, monospace; background: rgba(0,0,0,.5); padding: 6px 8px; border-radius: 6px; white-space: pre; }
   #scoreboard { position: absolute; left: 50%; top: 12%; transform: translateX(-50%); background: rgba(0,0,0,.75); border: 4px solid #ffe03b; border-radius: 14px; padding: 14px 22px; min-width: 360px; }
   #scoreboard h3 { margin: 0 0 8px; color: #ffe03b; }
   #scoreboard .row { display: flex; gap: 10px; align-items: center; padding: 3px 0; font-size: 18px; }
@@ -120,6 +116,8 @@
   <div id="yolk"></div>
   <div id="dmgflash"></div>
   <div id="scope"><div class="dot"></div></div>
+  <div id="notes"></div>
+  <canvas id="minimap" width="180" height="180" class="hidden"></canvas>
   <div id="crosshair"></div>
   <div id="prompt"></div>
   <div id="hitmarker"></div>
@@ -149,14 +147,12 @@
   </div>
 </div>
 
-<div id="cheats" class="hidden"></div>
-
 <div id="clickToPlay" class="overlay hidden">
   <h2>CLICK TO PLAY</h2>
   <p>WASD move · Mouse look · Space jump · Shift sprint · C/Ctrl crouch<br>
      Left click fire · Q swap weapon · F frying pan (hit them from behind!)<br>
      Right click scope (sniper) · E pick up weapon<br>
-     Walk over a medkit to heal · T chat · Tab scores · V 3rd person · F3 debug · F7 graphics quality</p>
+     Purple ? crates: E for a random weapon (or a trap) · M bigger minimap · Walk over a medkit to heal · T chat · Tab scores · V 3rd person · F3 debug · F7 graphics quality</p>
   <div id="mapPanel" class="hidden"></div>
 </div>
 
