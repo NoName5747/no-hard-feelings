@@ -18,6 +18,8 @@ const MAX_INPUTS_PER_TICK = 10;
 const MAX_QUEUE = 120;
 const STARVE_TICKS = 180; // 3 s of silence (frozen/crashed client) before the server moves you itself.
                           // Hidden tabs keep sending inputs, and stepping earlier would fight prediction.
+const r3 = (v) => Math.round(v * 1000) / 1000;
+const r2 = (v) => Math.round(v * 100) / 100;
 const LAST_HIT_CREDIT_TICKS = 5 * TICK_RATE; // knocked into the void within 5 s = that player's kill
 const MEDKIT_HEAL = 50;
 const MEDKIT_RESPAWN_TICKS = 20 * TICK_RATE;
@@ -536,17 +538,32 @@ export class Game {
     return [...this.players.values()].map((p) => [p.id, p.kills, p.deaths, p.points, p.hats.length, this.bully.humiliations(p)]);
   }
 
+  // Every player gets their own entry at full precision (prediction replays from it), and
+  // everyone else in a lighter form: fewer decimals and zeros for the fields only the owner uses
+  // (input ack, cooldowns, stun). Entries are stringified once and stitched together per player.
   sendSnapshot(tm) {
-    const ps = [];
+    const full = [], lite = [];
     for (const p of this.players.values()) {
-      const s = p.st;
-      ps.push([
-        p.id, r4(s.x), r4(s.y), r4(s.z), r4(s.vx), r4(s.vy), r4(s.vz), r4(s.yaw), r4(s.pitch), s.flags, p.ackSeq, p.teleported ? 1 : 0,
-        p.hp, s.slot, s.cd, s.mcd, s.lb, WEAPONS[s.slots[0]].idx, WEAPONS[s.slots[1]].idx, s.stun | 0,
-      ]);
+      const s = p.st, tele = p.teleported ? 1 : 0;
+      const s0 = WEAPONS[s.slots[0]].idx, s1 = WEAPONS[s.slots[1]].idx;
+      full.push(JSON.stringify([
+        p.id, r4(s.x), r4(s.y), r4(s.z), r4(s.vx), r4(s.vy), r4(s.vz), r4(s.yaw), r4(s.pitch), s.flags, p.ackSeq, tele,
+        p.hp, s.slot, s.cd, s.mcd, s.lb, s0, s1, s.stun | 0,
+      ]));
+      lite.push(JSON.stringify([
+        p.id, r3(s.x), r3(s.y), r3(s.z), r2(s.vx), r2(s.vy), r2(s.vz), r3(s.yaw), r3(s.pitch), s.flags, 0, tele,
+        Math.round(p.hp), s.slot, 0, 0, 0, s0, s1, 0,
+      ]));
       p.teleported = false;
     }
-    this.broadcast(S2C.SNAPSHOT, { k: this.tick, tm, p: ps, pr: this.weapons.snapshot() });
+    const head = `{"t":"${S2C.SNAPSHOT}","k":${this.tick},"tm":${tm},"pr":${JSON.stringify(this.weapons.snapshot())},"p":[`;
+    let i = 0;
+    for (const p of this.players.values()) {
+      const parts = lite.slice();
+      parts[i] = full[i];
+      i++;
+      if (p.ws.readyState === 1) p.ws.send(head + parts.join(',') + ']}');
+    }
   }
 
   // ---------- send helpers ----------

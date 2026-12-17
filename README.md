@@ -247,15 +247,15 @@ To remove it later: `sudo ufw delete allow 3000/tcp`.
 - `http://<host>:3000/?lag=120` adds about 120 ms of fake round-trip latency on that client, so you can feel prediction and interpolation at work.
 - Press **F3** for the debug overlay. `correction` should stay at `0.0 cm` while you just run and jump around, because the client and server run identical movement code.
   The `interp` line shows how far in the past other players are drawn (it adapts to your connection) and how jittery snapshots arrive.
-- `NHF_DEBUG=1 npm start` prints the server's average tick cost every 2 s, and how far back in time each shotgun blast was rewound.
+- `NHF_DEBUG=1 npm start` prints the server's average tick cost and how evenly ticks are spaced (`gap p50/p99`, should be ~16.7 ms) every 2 s, and how far back in time each shotgun blast was rewound.
   On Windows PowerShell: `$env:NHF_DEBUG=1; npm start`.
 
 ## How it works (short version)
 
-- **Server** (`server/`): Node + `ws`. It serves the client files and runs the authoritative simulation at **60 Hz** with Rapier physics, and sends snapshots at **30 Hz**.
+- **Server** (`server/`): Node + `ws`. It serves the client files and runs the authoritative simulation at **60 Hz** with Rapier physics, and sends a snapshot every tick (**60 Hz**).
 - **Client** (`public/`): three.js with plain ES modules and an import map, so there's no build step. `three` and `rapier` are served from `node_modules`, with no CDN.
 - **Shared** (`shared/`): `protocol.js` defines every message type. `movement.js` is the *same* character controller on both sides: the client predicts your movement with it and replays unacknowledged inputs when a snapshot arrives. State is quantised so both sides stay bit-identical. `maps.js` holds map geometry, used both for colliders and for rendering.
-- Other players are rendered slightly in the past (60–180 ms, adapted to how evenly snapshots arrive on your connection) and
+- Other players are rendered slightly in the past (about 40 ms on a good LAN, up to 180 ms, adapted to how evenly snapshots arrive on your connection) and
   interpolated between snapshots, on a smoothed clock so network bursts never make them stutter. Every input carries that "view time".
   Server timestamps are simulation time (tick-based), so they're evenly spaced even when Windows wakes the server late.
   When you shoot, the server rewinds everyone to where *you* saw them (up to 400 ms back) and checks the hit there. That's lag compensation.
@@ -277,6 +277,12 @@ To remove it later: `sudo ufw delete allow 3000/tcp`.
 - Graphics quality is **auto** by default: if your fps stays under 45 for a few seconds it drops a level (lower resolution, then
   no shadows). Press **F7** to pick a level yourself; the choice is remembered per browser.
 - The server consumes each player's inputs at a steady pace, so other people see you move smoothly even on a jittery Wi-Fi.
+- The server ticks on an exact 16.7 ms beat. Windows only wakes Node up every ~15.6 ms, which used to make ticks (and
+  snapshots) come out in uneven bursts. The server now measures how late its timer is and waits out the last few
+  milliseconds itself, so on Windows it keeps **one CPU core** busy while it runs. If the host is a weak laptop that gets hot,
+  start it with `NHF_LOWCPU=1` (PowerShell: `$env:NHF_LOWCPU=1; npm start`) to turn that off.
+- Snapshots go out 60 times a second. Other players only get your position and look direction with fewer decimals
+  (your own copy stays exact for prediction), so it costs about 40 KB/s per player with 8 players, nothing for a LAN.
 
 ## Roadmap
 

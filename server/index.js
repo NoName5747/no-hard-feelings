@@ -86,12 +86,35 @@ wss.on('connection', (ws, req) => {
 });
 
 // Fixed-step loop: catches up if the timer fires late, never runs ahead.
+// Timers are coarse on some systems (Windows wakes Node up only every ~15.6 ms, which is
+// almost a whole 16.7 ms tick), so ticks and snapshots would go out in uneven bursts and every
+// player would see stutter. We measure how late setTimeout really fires, sleep only while there
+// is time to spare, and wait out the last bit with setImmediate (which keeps network I/O flowing).
+// Set NHF_LOWCPU=1 to never spin (smoother on nothing, but lighter on a weak host laptop).
 const stepMs = 1000 / TICK_RATE;
+const LOWCPU = !!process.env.NHF_LOWCPU;
+const DEBUG = !!process.env.NHF_DEBUG;
 let last = performance.now(), acc = 0;
-const tickStats = { sum: 0, n: 0 };
-if (process.env.NHF_DEBUG) setInterval(() => {
-  console.log(`[debug] avg tick ${(tickStats.sum / Math.max(1, tickStats.n)).toFixed(3)} ms, ${game.players.size} players`);
-  tickStats.sum = tickStats.n = 0;
+let late = stepMs;            // how late setTimeout fires (ms); assume the worst until measured
+// A separate probe measures that, so the game loop itself never has to risk a long sleep.
+const overs = [];
+const probe = () => {
+  const t = performance.now();
+  setTimeout(() => {
+    overs.push(performance.now() - t - 1);
+    if (overs.length > 10) overs.shift();
+    late = Math.max(...overs);      // plan for the worst recent wake-up, not the average
+  }, 1);
+};
+for (let i = 0; i < 5; i++) setTimeout(probe, i * 20);
+setInterval(probe, 1000).unref();
+const tickStats = { sum: 0, n: 0, gaps: [] };
+let lastStep = 0;
+if (DEBUG) setInterval(() => {
+  const g = tickStats.gaps.sort((a, b) => a - b);
+  const p = (q) => (g[Math.floor(g.length * q)] ?? 0).toFixed(1);
+  console.log(`[debug] avg tick ${(tickStats.sum / Math.max(1, tickStats.n)).toFixed(3)} ms, gap p50 ${p(0.5)} p99 ${p(0.99)} max ${p(1 - 1e-9)} ms, timer late ${late.toFixed(1)} ms, ${game.players.size} players`);
+  tickStats.sum = tickStats.n = 0; tickStats.gaps = [];
 }, 2000);
 function loop() {
   const now = performance.now();
@@ -99,12 +122,18 @@ function loop() {
   let steps = 0;
   while (acc >= stepMs && steps < 5) {
     const t0 = performance.now();
+    if (DEBUG && lastStep) tickStats.gaps.push(t0 - lastStep);
+    lastStep = t0;
     try { game.step(); } catch (e) { console.error('tick error', e); }
     tickStats.sum += performance.now() - t0; tickStats.n++;
     acc -= stepMs; steps++;
   }
   if (steps === 5) acc = 0; // server hiccup: drop the backlog rather than spiral
-  setTimeout(loop, Math.max(0, stepMs - acc - 1));
+  const wait = stepMs - acc;
+  const margin = Math.min(late, stepMs) + 0.5;
+  if (LOWCPU || wait > margin + 1) {
+    setTimeout(loop, Math.max(1, Math.floor(LOWCPU ? wait - 1 : wait - margin)));
+  } else setImmediate(loop);
 }
 loop();
 

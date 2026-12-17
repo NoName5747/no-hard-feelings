@@ -407,6 +407,6 @@ export class WeaponSystem {
   }
 
   snapshot() {
-    return this.projectiles.map((pr) => [pr.id, WEAPONS[pr.w].idx, r4(pr.x), r4(pr.y), r4(pr.z), r4(pr.vx), r4(pr.vy), r4(pr.vz), pr.owner]);
+    return this.projectiles.map((pr) => [pr.id, WEAPONS[pr.w].idx, Math.round(pr.x * 1000) / 1000, Math.round(pr.y * 1000) / 1000, Math.round(pr.z * 1000) / 1000, Math.round(pr.vx * 100) / 100, Math.round(pr.vy * 100) / 100, Math.round(pr.vz * 100) / 100, pr.owner]);
   }
 }

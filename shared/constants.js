@@ -1,7 +1,7 @@
 // Tunables shared by server and client. Change here, both sides follow.
 export const TICK_RATE = 60;                 // physics / input steps per second
 export const DT = 1 / TICK_RATE;
-export const SNAPSHOT_RATE = 30;             // snapshots per second
+export const SNAPSHOT_RATE = 60;             // snapshots per second (every tick: LAN can afford it)
 export const INTERP_DELAY_MS = 100;          // how far in the past remote things are rendered
 export const HISTORY_MS = 1000;              // lag-compensation rewind window
 

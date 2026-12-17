@@ -55,9 +55,10 @@ export class Net {
   }
 
   // How far in the past to draw other players: enough to always have a snapshot on both
-  // sides (1.5 snapshot intervals) plus a margin for this connection's jitter.
+  // sides (2 snapshot intervals at 60 Hz) plus a margin for this connection's jitter.
+  // A quiet wired LAN ends up around 40 ms, Wi-Fi a bit more.
   interpDelay() {
-    return Math.max(60, Math.min(180, 50 + this.jitter * 2.5 + 8 + (this.fakeLag ? 10 : 0)));
+    return Math.max(38, Math.min(180, 33 + this.jitter * 2.5 + 5 + (this.fakeLag ? 10 : 0)));
   }
 
   serverNow() { return performance.now() + (this.offset ?? 0); }
