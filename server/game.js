@@ -15,7 +15,16 @@ import { createWorld } from './physics.js';
 
 const PALETTE = ['#ff3b3b', '#3bff6f', '#3b8bff', '#ffe03b', '#ff3bf0', '#3bf7ff', '#ff9a3b', '#a03bff', '#b6ff3b', '#ff6f9f'];
 const MAX_INPUTS_PER_TICK = 10;
-const MAX_QUEUE = 120;
+const MAX_QUEUE = 60;            // 1 s of inputs; anything older is dropped
+const MAX_INPUTS_PER_MSG = 64;   // the real client sends at most 30 at once (after a long frame)
+// Every player earns one input of "simulation time" per server tick and can bank up to
+// INPUT_BANK of it. That pays for catching up after a lag spike (the client kept playing
+// while its inputs were stuck), but nobody can be simulated faster than real time: a
+// modified client that floods inputs just fills its own queue, it doesn't run or shoot faster.
+const INPUT_BANK = 60;           // 1 s: covers real hiccups (Wi-Fi, GC, alt-tab) without corrections. A cheat
+                                 // faking lag can at most freeze for a second, then cover that second's path
+const BACKLOG_TRIM_TICKS = 60;   // a backlog that hasn't drained after 1 s (long lag spike, clock drift)
+const BACKLOG_TRIM_EVERY = 15;   // ...loses its oldest input 4 times a second until it's gone
 const STARVE_TICKS = 180; // 3 s of silence (frozen/crashed client) before the server moves you itself.
                           // Hidden tabs keep sending inputs, and stepping earlier would fight prediction.
 const r3 = (v) => Math.round(v * 1000) / 1000;
@@ -232,7 +241,7 @@ export class Game {
     const p = conn.player;
     switch (msg.t) {
       case C2S.INPUT: {
-        if (!Array.isArray(msg.c)) return;
+        if (!Array.isArray(msg.c) || msg.c.length > MAX_INPUTS_PER_MSG) return;
         for (const c of msg.c) {
           if (!Array.isArray(c) || c.length < 5) continue;
           const seq = c[0] | 0;
@@ -264,6 +273,12 @@ export class Game {
         if (typeof msg.n === 'string') this.bully.setRenameText(p, msg.n);
         break;
       case C2S.CHAT: {
+        // 5 messages in a burst, then one every 1.5 s: enough to trash-talk, not to spam
+        const t = this.tick;
+        p.chatTokens = Math.min(5, (p.chatTokens ?? 5) + (t - (p.chatAt ?? t)) / (1.5 * TICK_RATE));
+        p.chatAt = t;
+        if (p.chatTokens < 1) { this.send(p, S2C.NOTICE, { m: 'Slow down. Chat is cooling off.' }); break; }
+        p.chatTokens--;
         const m = typeof msg.m === 'string' ? msg.m.replace(/[\u0000-\u001f]/g, '').slice(0, 140).trim() : '';
         if (m) this.broadcast(S2C.CHAT, { id: p.id, m });
         break;
@@ -309,7 +324,7 @@ export class Game {
       id, name, color, ws: conn.ws,
       st: newMoveState(),
       col: null,
-      queue: [], lastQueuedSeq: -1, ackSeq: -1,
+      queue: [], lastQueuedSeq: -1, ackSeq: -1, credits: INPUT_BANK, backlog: 0,
       starve: 0,
       history: [],     // [{tm, x, y, z, yaw, flags}] for lag compensation
       hp: MAX_HP, dead: false, respawnTick: 0,
@@ -434,7 +449,8 @@ export class Game {
       // Inputs arrive in bursts (network/timer jitter). Consume them at a steady pace so other
       // players see you move smoothly, but speed up when a backlog builds so latency stays low.
       const q = p.queue.length;
-      const budget = q > 8 ? MAX_INPUTS_PER_TICK : q > 5 ? 3 : q > 2 ? 2 : 1;
+      p.credits = Math.min(INPUT_BANK, p.credits + 1);
+      const budget = Math.min(Math.floor(p.credits), q > 8 ? MAX_INPUTS_PER_TICK : q > 5 ? 3 : q > 2 ? 2 : 1);
       while (p.queue.length && n < budget) {
         const inp = p.queue.shift();
         const pressed = inp.b & ~p.st.lb;
@@ -448,6 +464,12 @@ export class Game {
         }
         if (pressed) this.bully.onButtons(p, pressed);
       }
+      p.credits -= n;
+      // A small standing backlog that never drains is pure added latency (e.g. the client's
+      // clock runs a hair fast). Drop the oldest input now and then: the client barely notices.
+      if (p.queue.length > 3 && p.credits < 1) {
+        if (++p.backlog > BACKLOG_TRIM_TICKS && p.backlog % BACKLOG_TRIM_EVERY === 0) p.queue.shift();
+      } else p.backlog = 0;
       if (n === 0) {
         // Client went quiet (frozen / crashed): keep gravity going so nobody hovers.
         if (++p.starve > STARVE_TICKS) { stepMove(p.st, { b: 0, yaw: p.st.yaw, pitch: p.st.pitch }, ctx); if (process.env.NHF_DEBUG) console.log('[debug] starve step', p.name); }
@@ -548,7 +570,7 @@ export class Game {
       const s0 = WEAPONS[s.slots[0]].idx, s1 = WEAPONS[s.slots[1]].idx;
       full.push(JSON.stringify([
         p.id, r4(s.x), r4(s.y), r4(s.z), r4(s.vx), r4(s.vy), r4(s.vz), r4(s.yaw), r4(s.pitch), s.flags, p.ackSeq, tele,
-        p.hp, s.slot, s.cd, s.mcd, s.lb, s0, s1, s.stun | 0,
+        p.hp, s.slot, s.cd, s.mcd, s.lb, s0, s1, s.stun | 0, s.scope | 0,
       ]));
       lite.push(JSON.stringify([
         p.id, r3(s.x), r3(s.y), r3(s.z), r2(s.vx), r2(s.vy), r2(s.vz), r3(s.yaw), r3(s.pitch), s.flags, 0, tele,

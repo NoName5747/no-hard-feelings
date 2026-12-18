@@ -562,6 +562,7 @@ function copyFromServer(st, e) {
   st.slot = e[PS.SLOT]; st.cd = e[PS.CD]; st.mcd = e[PS.MCD]; st.lb = e[PS.LB];
   st.slots = [weaponByIdx(e[PS.S0]).id, weaponByIdx(e[PS.S1]).id];
   st.stun = e[PS.STUN] | 0;
+  st.scope = e[PS.SCOPE] | 0;
   me.hp = e[PS.HP];
 }
 
@@ -630,7 +631,7 @@ function onLocalAction(res, inp) {
     renderer.vm.fire('sniper');
     renderer.addShake(0.35);
     const o = v3(st.x, st.y + eyeHeight(st), st.z);
-    const d = sniperDir(inp.seq, inp.yaw, inp.pitch, (st.flags & PF.SCOPED) !== 0);
+    const d = sniperDir(inp.seq, inp.yaw, inp.pitch, (st.flags & PF.STEADY) !== 0);
     const w = WEAPONS.sniper;
     let best = Math.min(w.range, worldRayDist(R, world, o, d, w.range));
     for (const [id, av] of renderer.avatars) {

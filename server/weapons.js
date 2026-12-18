@@ -265,7 +265,7 @@ export class WeaponSystem {
   // One bullet, very far, very rude. Scoped = pinpoint, hip fire wobbles.
   sniper(p, inp) {
     const w = WEAPONS.sniper;
-    const scoped = (p.st.flags & PF.SCOPED) !== 0;
+    const scoped = (p.st.flags & PF.STEADY) !== 0;
     const o = this.eye(p.st);
     const d = sniperDir(inp.seq, inp.yaw, inp.pitch, scoped);
     let best = Math.min(w.range, worldRayDist(this.g.R, this.g.world, o, d, w.range));

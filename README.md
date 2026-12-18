@@ -200,6 +200,21 @@ The same event never comes twice in a row.
 - **Hit-stop and comic hits:** big hits freeze the frame for a moment and throw out POW!, WHAM! and THWACK! text plus cartoon stars.
   No blood. Ever.
 
+## Cheating & griefing protection
+
+The server decides everything (positions, hits, damage, scores); clients only send buttons and where they look.
+On top of that:
+
+- **No speed or fire-rate hacks:** every player gets exactly one input's worth of game time per server tick, plus up to
+  1 second saved up to catch up after a lag spike. A modified client that sends inputs faster than real time doesn't
+  move or shoot any faster.
+- **Spam protection:** a connection may send about 150 messages a second (the real game sends ~60). Extra messages are
+  ignored, and a client that keeps flooding is disconnected. Chat allows 5 messages in a row, then one every 1.5 s.
+- **Max 3 players per computer**, so one person can't fill the lobby (the host PC itself has no limit, for 2-tab testing).
+  Connections that never join are dropped after 10 seconds.
+- **The sniper only hits dead on after the scope has been up for 1/6 s**, so a cheat can't snap the scope on for the shot.
+- Aimbots can't be fully stopped in any game where you aim on your own PC. It's a LAN party: you know where they live.
+
 ## Firewall: "my friends can't connect"
 
 The host's firewall must allow incoming TCP connections on port 3000.

@@ -70,18 +70,53 @@ const server = http.createServer((req, res) => {
 const R = await initPhysics();
 const game = new Game(R);
 
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
+// ---------- flood protection ----------
+// The real client sends ~60 input messages a second plus a ping. Anything far beyond that is a
+// modified client trying to lag the host, so extra messages are dropped and a client that keeps
+// it up gets disconnected. Each computer may open only a few connections (so one person can't
+// fill the lobby); the host's own PC is exempt so two-tab testing keeps working.
+const MSG_RATE = 150, MSG_BURST = 200;   // messages per second, and how many may come at once
+const KICK_DROPS = 400;                  // dropped messages within 5 s that get you disconnected
+const PER_IP = 3, MAX_SOCKETS = 24, HELLO_TIMEOUT_MS = 10000;
+const perIp = new Map();
+const isLocal = (ip) => ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+const refuse = (ws, m) => { try { ws.send(JSON.stringify({ t: 'notice', m })); } catch {} ws.close(); };
+
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
 wss.on('connection', (ws, req) => {
   ws._socket?.setNoDelay?.(true);
+  const ip = req.socket.remoteAddress || '?';
+  if (wss.clients.size > MAX_SOCKETS) { refuse(ws, 'Too many connections.'); return; }
+  if (!isLocal(ip) && (perIp.get(ip) || 0) >= PER_IP) { refuse(ws, `Max ${PER_IP} players per computer.`); return; }
+  perIp.set(ip, (perIp.get(ip) || 0) + 1);
   const conn = game.onConnect(ws);
-  if (!conn) return;
+  const release = () => { const n = (perIp.get(ip) || 1) - 1; if (n > 0) perIp.set(ip, n); else perIp.delete(ip); };
+  if (!conn) { release(); return; }
+  const helloTimer = setTimeout(() => { if (!conn.joined) ws.terminate(); }, HELLO_TIMEOUT_MS);
+  let tokens = MSG_BURST, last = performance.now(), drops = 0, dropsSince = last;
+  let kicked = false;
   ws.on('message', (raw) => {
+    if (kicked) return;
+    const now = performance.now();
+    tokens = Math.min(MSG_BURST, tokens + (now - last) * MSG_RATE / 1000);
+    last = now;
+    if (tokens < 1) {
+      if (now - dropsSince > 5000) { drops = 0; dropsSince = now; }
+      if (++drops > KICK_DROPS) {
+        kicked = true;
+        console.log(`[!] disconnected ${conn.player?.name ?? ip}: message flood`);
+        refuse(ws, 'Disconnected: your game sent way too many messages.');
+        setTimeout(() => ws.terminate(), 1000);   // don't wait for a polite goodbye
+      }
+      return;
+    }
+    tokens--;
     const msg = decode(raw);
     if (msg) {
       try { game.onMessage(conn, msg); } catch (e) { console.error('message error', e); }
     }
   });
-  ws.on('close', () => game.onClose(conn));
+  ws.on('close', () => { clearTimeout(helloTimer); release(); game.onClose(conn); });
   ws.on('error', () => {});
 });
 

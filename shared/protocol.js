@@ -113,14 +113,15 @@ export const PF = {
   SCOPED: 1 << 4,      // looking down a sniper scope (slow walk)
   BOUNCE: 1 << 5,      // launched by a bounce pad: the next landing doesn't hurt
   CARRIED: 1 << 6,     // this corpse is being carried around by someone
+  STEADY: 1 << 7,      // scoped long enough for a dead-on shot (stops "tap right click on the shot" cheats)
 };
 
 // Snapshot player state layout (array for compactness):
 // [id, x, y, z, vx, vy, vz, yaw, pitch, flags, ackSeq, teleported(0/1),
-//  hp, slot, fireCooldown, meleeCooldown, lastButtons, slot0WeaponIdx, slot1WeaponIdx, stunTicks]
+//  hp, slot, fireCooldown, meleeCooldown, lastButtons, slot0WeaponIdx, slot1WeaponIdx, stunTicks, scopeTicks]
 export const PS = {
   ID: 0, X: 1, Y: 2, Z: 3, VX: 4, VY: 5, VZ: 6, YAW: 7, PITCH: 8, FLAGS: 9, ACK: 10, TELE: 11,
-  HP: 12, SLOT: 13, CD: 14, MCD: 15, LB: 16, S0: 17, S1: 18, STUN: 19,
+  HP: 12, SLOT: 13, CD: 14, MCD: 15, LB: 16, S0: 17, S1: 18, STUN: 19, SCOPE: 20,
 };
 // Snapshot projectile layout: [id, weaponIdx, x, y, z, vx, vy, vz, ownerId]
 export const PR = { ID: 0, W: 1, X: 2, Y: 3, Z: 4, VX: 5, VY: 6, VZ: 7, OWNER: 8 };

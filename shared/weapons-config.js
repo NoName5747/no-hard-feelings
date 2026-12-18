@@ -32,6 +32,7 @@ export const WEAPONS = {
     damage: 99, range: 160,   // leaves a full-health friend on 1 hp. One more poke and they're done
     cooldown: 80,
     hipSpread: 0.06,          // unscoped shots wander. Scope in (RMB) to be accurate
+    scopeDwell: 10,           // ...for at least this many ticks (1/6 s): the scope has to settle first
     knockback: 14, lift: 6,
     zoomFov: 20, scopedSpeed: 0.55,
     pedestal: true,           // not in the starting loadout: grab it from a pedestal
@@ -101,7 +102,7 @@ export const RESPAWN_TICKS = 180;   // 3 s of lying there thinking about what yo
 // Weapon state lives on the move state object (st) so the client reconciles it
 // together with position:  st.slot (0|1), st.cd (fire cooldown), st.mcd (melee cooldown), st.lb (last buttons)
 export function initWeaponState(st) {
-  st.slot = 0; st.cd = 0; st.mcd = 0; st.lb = 0;
+  st.slot = 0; st.cd = 0; st.mcd = 0; st.lb = 0; st.scope = 0;
   st.slots = START_SLOTS.slice();
 }
 
